@@ -86,3 +86,10 @@ distributed_curator/quality/kernel/heuristic_kernel.so
 
 # java versio setup
 .envrc
+
+# other
+artifacts/
+dist/
+replacements.txt
+.jvmopts
+
