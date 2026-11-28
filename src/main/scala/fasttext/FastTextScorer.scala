@@ -84,9 +84,22 @@ final class FastTextScorer(model: Loaded, positiveLabel: String, normalizeFn: St
     /* FastTextModelLoader/validateSupported() already checks len(softmaxOutput) == 2
     ex) good docs = [0.03, 0.97]
      */
-    val softmaxOutput: Array[Float]  = FastTextSoftmaxLoss.softmax(logits)
-    val qualityScore: Option[Double] = Some(softmaxOutput(positiveIndex).toDouble)
-    qualityScore
+    val softmaxOutput: Array[Float] = FastTextSoftmaxLoss.softmax(logits)
+
+    /* special handling to mirror python & cpp fasttext:
+       fastText predict(): top label's prob is exp(std_log(p)) = p + 1e-5 (loss.cc findKBest).
+       + 1e-5 is to avoid prob 0, because log(0) is negative infinity.
+
+       Consequence: Result can fall slightly outside [0, 1] (about -1e-5 .. 1 + 1e-5), same as Python/DCLM.
+     */
+    val mostLikelyIndex: Int                       = if (softmaxOutput(0) > softmaxOutput(1)) 0 else 1
+    val softmaxOutputMostLikelyProbability: Double = softmaxOutput(mostLikelyIndex).toDouble + 1e-5
+
+    // val qualityScore: Option[Double] = Some(softmaxOutput(positiveIndex).toDouble)
+    val qualityScore: Double =
+      if (mostLikelyIndex == positiveIndex) softmaxOutputMostLikelyProbability
+      else 1.0 - softmaxOutputMostLikelyProbability
+    Some(qualityScore)
   }
 
 }
