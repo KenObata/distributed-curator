@@ -164,7 +164,7 @@ vocab and labels, JSON for config and checksums.
  
 ```
 <out_dir>/
-    manifest.json        config, matrix shapes, SHA-256 of every file, source .bin hash
+    manifest.json        format_version, config, matrix shapes, SHA-256 of every file, source .bin hash
     input_matrix.f32     row-major little-endian float32, (n_words + bucket, dim)
     output_matrix.f32    row-major little-endian float32, (n_labels, dim)
     vocab.txt            UTF-8, one word per line, input-matrix row order
@@ -174,6 +174,25 @@ vocab and labels, JSON for config and checksums.
 The matrix files carry no header. The JVM loader reads shape, dtype, and byte
 order from `manifest.json`, then maps each `.f32` file as
 `ByteBuffer.order(LITTLE_ENDIAN).asFloatBuffer()`.
+
+#### `format_version`, what is this
+Because nothing in these files describes its own layout, the converter and the
+loader must agree on it. `manifest.json` carries that agreement as
+`format_version` (currently `1`). The loader checks it before reading any other
+field and refuses a version it does not know, so a format change fails at load
+time instead of producing silently wrong scores.
+
+**Bump the version whenever the converter writes its files differently** (for
+example a new column in `vocab.txt`, float16 matrices, or extra Huffman-tree
+files for hierarchical softmax). Change both sides together:
+`FORMAT_VERSION` in `distributed_curator/quality/fasttext_convert.py` and
+`expectedFormatVersion` in `src/main/scala/fasttext/FastTextModelLoader.scala`.
+`fasttext_model_loader_test` fails if the two disagree. Artifacts staged in S3
+under an older version must then be reconverted.
+
+The per-file SHA-256 values are recorded for provenance but are **not**
+re-verified at load time: re-hashing ~2.3 GB on every executor start is not worth
+it, and truncated downloads are already caught by the loader's file-size check.
  
 Row-order is a hard contract, not a convenience: `vocab.txt` line *i* is
 `input_matrix` row *i*, and `labels.txt` line *i* is `output_matrix` row *i*.

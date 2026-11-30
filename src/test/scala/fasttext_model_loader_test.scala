@@ -14,10 +14,12 @@ class FastTextModelLoaderTest extends AnyFunSuite {
      1. Scala fasttext and fasttext_convert.py agree on the format version
    ========================================================================= */
   test("expectedFormatVersion matches FORMAT_VERSION in fasttext_convert.py") {
-    val pyPath: Path = Paths.get("distributed_curator/quality/fasttext_convert.py")
+    val pyPath: Path     = Paths.get("distributed_curator/quality/fasttext_convert.py")
     val pySource: String = new String(Files.readAllBytes(pyPath), StandardCharsets.UTF_8)
-    val pattern = """(?m)^FORMAT_VERSION\s*=\s*(\d+)""".r
-    val pyVersion: Int = pattern.findFirstMatchIn(pySource).map(_.group(1).toInt)
+    val pattern          = """(?m)^FORMAT_VERSION\s*=\s*(\d+)""".r
+    val pyVersion: Int = pattern
+      .findFirstMatchIn(pySource)
+      .map(_.group(1).toInt)
       .getOrElse(fail(s"FORMAT_VERSION not found in $pyPath"))
 
     assert(FastTextModelLoader.expectedFormatVersion == pyVersion)
@@ -31,8 +33,8 @@ class FastTextModelLoaderTest extends AnyFunSuite {
     Files.list(tinyDir).forEach(f => Files.copy(f, tmpDir.resolve(f.getFileName)))
 
     val manifestPath: Path = tmpDir.resolve("manifest.json")
-    val original: String = new String(Files.readAllBytes(manifestPath), StandardCharsets.UTF_8)
-    val bumped: String = original.replaceFirst("\"format_version\":\\s*\\d+", "\"format_version\": 2")
+    val original: String   = new String(Files.readAllBytes(manifestPath), StandardCharsets.UTF_8)
+    val bumped: String     = original.replaceFirst("\"format_version\":\\s*\\d+", "\"format_version\": 2")
     assert(bumped != original, "format_version key not found in manifest")
     Files.write(manifestPath, bumped.getBytes(StandardCharsets.UTF_8))
 
@@ -48,4 +50,5 @@ class FastTextModelLoaderTest extends AnyFunSuite {
   test("load succeeds for the committed tiny model") {
     FastTextModelLoader.load(tinyDir.toString)
   }
+
 }
