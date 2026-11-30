@@ -6,9 +6,8 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * One FastTextScorer per JVM (= per Spark executor); exactly one model dir per run.
  *
- * Why a holder with a lazy val instead of compareAndSet(load):
- * Every thread may build a ScorerPerExecutor (cheap); compareAndSet installs only the first.
- * FastTextScorer itself is built once, inside the installed one's lazy val.
+ * Why a holder with a lazy val instead of compareAndSet(load): Every thread may build a ScorerPerExecutor (cheap);
+ * compareAndSet installs only the first. FastTextScorer itself is built once, inside the installed one's lazy val.
  */
 object FastTextScorerWrapper {
 
@@ -21,16 +20,16 @@ object FastTextScorerWrapper {
     and each would create its own ScorerPerExecutor, which means the model gets loaded twice.
   compareAndSet lets exactly one thread install the (cheap) ScorerPerExecutor, even when threads call it at the same time.
   lazy val then does the slow load exactly once (Scala lazy vals are thread-safe).
-  */
+   */
   private val scorerPerExecutorPointer = new AtomicReference[ScorerPerExecutor]()
 
   def qualityScorer(artifactDir: String): FastTextScorer = {
     /*
     Args:
         - artifactDir: relative path ex) `.src/test/resources/fasttext/tiny_quality`
-    */
-    val absolutePath: Path  = Paths.get(artifactDir).toAbsolutePath
-    val absolutePathNormalized: String  = absolutePath.normalize.toString // normalize() removes ./ or ../
+     */
+    val absolutePath: Path             = Paths.get(artifactDir).toAbsolutePath
+    val absolutePathNormalized: String = absolutePath.normalize.toString // normalize() removes ./ or ../
 
     // Every thread may build a ScorerPerExecutor (cheap); compareAndSet installs only the first.
     // FastTextScorer itself is built once, inside the installed one's lazy val.
