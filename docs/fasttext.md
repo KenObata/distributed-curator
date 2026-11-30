@@ -3,7 +3,8 @@
 The quality-scoring module uses two fastText models. **Neither is vendored in
 this repository** — both are downloaded by the user and referenced by path
 through `FastTextConfig`. Only ~85 KB toy models used by the test suite are
-committed (`test/unit_test/fixtures/tiny_*_model.bin`).
+committed (`test/unit_test/fixtures/tiny_*_model.bin`), plus the JVM-converted
+copy of the quality toy model (`src/test/resources/fasttext/tiny_quality/`).
 
 ## 1. Quality classifier (DCLM OH-2.5 + ELI5)
 
@@ -18,7 +19,15 @@ committed (`test/unit_test/fixtures/tiny_*_model.bin`).
 
 This is the classifier used to produce DCLM-Baseline. It scores
 "high quality" (OpenHermes 2.5 + Reddit ELI5) against "low quality"
-(Common Crawl). We emit the `__label__hq` probability as `q_ft_score`.
+(Common Crawl). `q_ft_score` is the `__label__hq` score exactly as DCLM derives
+it from fastText's `predict()`:
+
+- `predict()` returns the top label's `exp(std_log(p)) = p + 1e-5`
+  (`std_log` adds 1e-5 to avoid `log(0)`; fastText `src/loss.cc`).
+- If the top label is `__label__cc`, the score is `1 - (p_cc + 1e-5)`.
+
+So scores can fall slightly outside [0, 1] (about -1e-5 to 1 + 1e-5). The JVM
+scorer reproduces this, since DCLM's 0.018112 threshold was set on these values.
 
 DCLM's own config names the output key `fasttext_oh_eli5_vs_rw_v2_prob`, while
 the published `dclm-baseline-1.0` dataset uses the longer
@@ -208,10 +217,20 @@ and `-0.0` are compared honestly.
  
 ### Staging to S3
  
-Converted artifacts are **not** committed to the repo. They are derived
-(regenerable from the `.bin`), multi-GB, and consumed by EMR at runtime from S3 —
-the same place the `.bin` models already live. Committing them would create a
-second copy that can drift from what the cluster actually loads.
+Converted **production** artifacts are **not** committed to the repo. They are
+derived (regenerable from the `.bin`), multi-GB, and consumed by EMR at runtime
+from S3 — the same place the `.bin` models already live. Committing them would
+create a second copy that can drift from what the cluster actually loads.
+
+The one exception is the test fixture: the toy quality model converted for the
+JVM parity tests (~100 KB). Regenerate it whenever `tiny_quality_model.bin`
+changes, together with `fasttext_golden.json`:
+
+```bash
+python -m distributed_curator.quality.fasttext_convert \
+    test/unit_test/fixtures/tiny_quality_model.bin \
+    src/test/resources/fasttext/tiny_quality --overwrite
+```
  
 The converter writes locally only; upload is a separate documented step:
  

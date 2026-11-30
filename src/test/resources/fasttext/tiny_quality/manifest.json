@@ -1,0 +1,52 @@
+{
+  "config": {
+    "bucket": 2000,
+    "dim": 10,
+    "label": "__label__",
+    "loss": "softmax",
+    "maxn": 0,
+    "minn": 0,
+    "model": "supervised",
+    "n_labels": 2,
+    "n_words": 79,
+    "wordNgrams": 2
+  },
+  "format_version": 1,
+  "labels": {
+    "count": 2,
+    "encoding": "utf-8",
+    "file": "labels.txt",
+    "sha256": "1e10f6a3cf0823a4b4538a7ec069da0e84c46f2fad12f32bd051911deba01a23"
+  },
+  "matrices": {
+    "input": {
+      "byte_order": "little",
+      "cols": 10,
+      "dtype": "float32",
+      "file": "input_matrix.f32",
+      "layout": "row_major",
+      "rows": 2079,
+      "sha256": "8eb1ff2db16ceb8a0f5e3d98ed6e4a64ecf03a3417894355e30cbacc3c68c488"
+    },
+    "output": {
+      "byte_order": "little",
+      "cols": 10,
+      "dtype": "float32",
+      "file": "output_matrix.f32",
+      "layout": "row_major",
+      "rows": 2,
+      "sha256": "30ceba380814c669229d6aeaf07ed000f3be5bbed7606195ee3d8fff3c110a6c"
+    }
+  },
+  "source": {
+    "bytes": 84662,
+    "filename": "tiny_quality_model.bin",
+    "sha256": "27bed94c987cd7496cdbb5595b7139a4778785283649daedfa401a6a17453925"
+  },
+  "vocab": {
+    "count": 79,
+    "encoding": "utf-8",
+    "file": "vocab.txt",
+    "sha256": "ce67e9c10ac780cf19d499eaa847f4ff0a88905a9a8d678e7bba6a243ca138ec"
+  }
+}

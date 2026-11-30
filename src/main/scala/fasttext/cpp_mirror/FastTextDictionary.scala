@@ -104,6 +104,14 @@ final class FastTextDictionary(
   }
 
   private[fasttext] def startsWithLabelPrefix(token: Array[Byte]): Boolean = {
+    /* In training data, each line is written like __label__hq text....
+     C++ fasttext uses the prefix to tell labels apart from words
+    ex)
+      "__label__hq" → true
+      "__label"     → false (too short)
+      "__lab_x"     → false
+      "buy"         → false
+     */
     if (token.length < labelPrefixBytes.length) return false
     var i = 0
     while (i < labelPrefixBytes.length) {

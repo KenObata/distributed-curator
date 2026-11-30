@@ -30,7 +30,7 @@ import org.eclipse.collections.impl.list.mutable.primitive.IntArrayList
  * @param positiveLabel
  *   label to score, e.g. "__label__hq" (oh-eli5: "__label__hq" or "__label__cc").
  */
-final class FastTextScorer(model: Loaded, positiveLabel: String) {
+final class FastTextScorer(model: Loaded, positiveLabel: String, normalizeFn: String => String = identity) {
 
   private val config = model.config
 
@@ -67,7 +67,8 @@ final class FastTextScorer(model: Loaded, positiveLabel: String) {
     // tokens = ['not','good', '</s>','not good','good </s>']
     // -> ids = [id(not), id(good), id(</s>), 4368801, 5585756]
     //            vocab rows from vocab.txt
-    val ids: IntArrayList = dictionary.collectInputIds(text.getBytes(StandardCharsets.UTF_8))
+    val normalizedText: String = normalizeFn(text)
+    val ids: IntArrayList      = dictionary.collectInputIds(normalizedText.getBytes(StandardCharsets.UTF_8))
     if (ids.isEmpty) return None
 
     /* forward returns:
@@ -83,9 +84,22 @@ final class FastTextScorer(model: Loaded, positiveLabel: String) {
     /* FastTextModelLoader/validateSupported() already checks len(softmaxOutput) == 2
     ex) good docs = [0.03, 0.97]
      */
-    val softmaxOutput: Array[Float]  = FastTextSoftmaxLoss.softmax(logits)
-    val qualityScore: Option[Double] = Some(softmaxOutput(positiveIndex).toDouble)
-    qualityScore
+    val softmaxOutput: Array[Float] = FastTextSoftmaxLoss.softmax(logits)
+
+    /* special handling to mirror python & cpp fasttext:
+       fastText predict(): top label's prob is exp(std_log(p)) = p + 1e-5 (loss.cc findKBest).
+       + 1e-5 is to avoid prob 0, because log(0) is negative infinity.
+
+       Consequence: Result can fall slightly outside [0, 1] (about -1e-5 .. 1 + 1e-5), same as Python/DCLM.
+     */
+    val mostLikelyIndex: Int                       = if (softmaxOutput(0) > softmaxOutput(1)) 0 else 1
+    val softmaxOutputMostLikelyProbability: Double = softmaxOutput(mostLikelyIndex).toDouble + 1e-5
+
+    // val qualityScore: Option[Double] = Some(softmaxOutput(positiveIndex).toDouble)
+    val qualityScore: Double =
+      if (mostLikelyIndex == positiveIndex) softmaxOutputMostLikelyProbability
+      else 1.0 - softmaxOutputMostLikelyProbability
+    Some(qualityScore)
   }
 
 }
@@ -97,6 +111,6 @@ object FastTextScorer {
    * know __label__hq, we can derive __label__cc as complement
    */
   def forQualityModel(artifactDir: String): FastTextScorer =
-    new FastTextScorer(FastTextModelLoader.load(artifactDir), "__label__hq")
+    new FastTextScorer(FastTextModelLoader.load(artifactDir), "__label__hq", TextNormalizer.normalize)
 
 }
