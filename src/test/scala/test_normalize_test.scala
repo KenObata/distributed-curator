@@ -3,9 +3,9 @@ package fasttext
 import org.scalatest.funsuite.AnyFunSuite
 
 /**
- * TextNormalizer's goal: convert paragraph into one line.
- * TextNormalizer must match Python `" ".join(text.strip().splitlines())` character for character.
- * Expected values were produced by running that exact expression in CPython 3.12.
+ * TextNormalizer's goal: convert paragraph into one line. TextNormalizer must match Python
+ * `" ".join(text.strip().splitlines())` character for character. Expected values were produced by running that exact
+ * expression in CPython 3.12.
  */
 class TextNormalizerTest extends AnyFunSuite {
 
