@@ -105,12 +105,13 @@ In addition to that, a few reasons:
 - (c) Python naive — 28 copies/node, budget the RAM, ship it; optimize only if it OOMs.
   - this will OOM easily.
 
-**Decision: JVM scorer fed by an offline model converter.** The model is
-loaded once per *executor* on the JVM heap — task slots are threads sharing
-one address space, so it's one copy per executor by construction (vs. the
-Python path's one copy per *worker process* = 28 copies ≈ 67 GB/node on an
-r6gd.8xlarge). The per-executor copy is also legible to YARN container
-accounting.
+**Decision: JVM scorer fed by an offline model converter.** JVM scorer fed by an offline model converter.** The model is
+loaded once per *executor*: the matrices are memory-mapped (off-heap) and the
+vocab is copied into the heap. Task slots are threads sharing one address
+space, so it's one scorer per executor by construction (vs. the Python path's
+one copy per *worker process* = 28 copies ≈ 67 GB/node on an r6gd.8xlarge).
+Budget the mapped matrices in `spark.executor.memoryOverhead`, not the heap
+(see "How does infra look like with PR7b").
 
 Rather than parse fastText's `.bin` format on the JVM (fastText4j's mistake —
 unmaintained since 2019, open UTF-8/subword bug, not thread-safe), we split
@@ -138,8 +139,8 @@ for a load-once-at-startup blob). Scoped to `oh-eli5` (flat softmax) only;
     - How to run inference: dim, wordNgrams, bucket (needed to hash bigrams into the right range), minn/maxn (confirmed 0 for oh-eli5, so no subword hashing branch needed), label prefix.
     - Provenance/integrity: source.sha256 traces a staged S3 artifact set back to the exact .bin it came from
 - **PR-7 — JVM inference (Scala).** Loads only converted artifacts
-(`ByteBuffer.order(LITTLE_ENDIAN).asFloatBuffer()`, reshaped and
-SHA-verified via the manifest). Never parses the `.bin`. Hashes over UTF-8
+(`ByteBuffer.order(LITTLE_ENDIAN).asFloatBuffer()`, shape- and
+format_version-checked via the manifest). Never parses the `.bin`. Hashes over UTF-8
 `byte[]` (never Java `char`), immutable shared matrices + per-thread scratch.
 Parity gate: matches the Python oracle's committed fixtures within 1e-6,
 including CJK/emoji.
@@ -266,7 +267,8 @@ Read more...
 - Process heap (what fastText does today) 
   - allocations are private anonymous memory (malloc)
 - mmap sharing (what would fix it)
-  - 2.4 GB, once per node (executor in scala)
+  - one mapping per executor (JVM); the ~2.3 GB physical pages are shared once
+    per node via the OS page cache
 
 # Previous Studies
 
@@ -339,7 +341,7 @@ hierarchical-softmax support is a separate, conditionally-triggered backlog item
 We split PR 7 into 2 pieces:
 
 - PR-7a — pure inference, no Spark. 
-  - Load artifacts (manifest + mmap share the .f32 files per executor, it's executor, not per node because threads in JVM share memory per executor, not EC2 instance nodes.)
+  - Load artifacts (manifest + mmap share the .f32 files. One mapping per executor (threads in a JVM share it); the physical pages are shared per node via the OS page cache.
   - tokenize (bigram decided to follow DCLM)
     - method: byte match on 7 white spaces to be consistent with what fasttext was trained on, not what we think a white space should be.
     - ex) 日本語U+3000テスト in fasttext is one word because that's how fasttext is trained.
@@ -356,6 +358,84 @@ We split PR 7 into 2 pieces:
 - PR-7b — concurrency + lifecycle. 
   - Immutable shared matrices, per-thread scratch, one-instance-per-executor.
   - Tested for thread-safety under real concurrent access.
+
+  ```mermaid
+flowchart TD
+    T["Task 1 … N<br/>(all task threads in one executor)"]
+ 
+    Q["① qualityScorer (new)<br/><i>object FastTextScorerWrapper</i><br/>fasttext/FastTextScorerWrapper.scala"]
+    S["② scorerPerExecutor (lazy val)<br/><i>class ScorerPerExecutor</i><br/>installed via AtomicReference.compareAndSet<br/>fasttext/FastTextScorerWrapper.scala"]
+    R["2nd+ threads<br/>get the same FastTextScorer back immediately"]
+ 
+    F["③ forQualityModel (first thread only)<br/><i>object FastTextScorer</i><br/>fasttext/FastTextScorer.scala"]
+    L["④ load<br/><i>object FastTextModelLoader</i><br/>fasttext/FastTextModelLoader.scala"]
+    M["mmap ×2<br/><i>object RowMajorFloatMatrix</i><br/>fasttext/RowMajorFloatMatrix.scala"]
+    V["loadVocab → loadLines<br/><i>object FastTextModelLoader</i><br/>fasttext/FastTextModelLoader.scala"]
+    N["⑤ new FastTextScorer<br/><i>class FastTextScorer</i><br/>fasttext/FastTextScorer.scala"]
+ 
+    T --> Q --> S
+    S -.->|already built| R
+    S -->|first access| F
+    F --> L
+    L --> M
+    L --> V
+    F --> N
+ 
+    classDef added fill:#E1F5EE,stroke:#0F6E56,stroke-width:2px,color:#085041
+    classDef existing fill:#F1EFE8,stroke:#888780,color:#2C2C2A
+    classDef note fill:#FFFFFF,stroke:#B4B2A9,stroke-dasharray:4 3,color:#444441
+    class Q,S added
+    class T,F,L,M,V,N existing
+    class R note
+```
+
+#### How does infra look like with PR7b
+what is per executor vs per node
+    - Per executor (one JVM): FastTextScorer + load, vocab HashMap (heap copy), mmap view (no copy).
+    - Per node: the ~2.3 GB matrices live once in the OS page cache, shared by every executor that maps the same `.f32` on node-local disk.
+    - YARN still counts the shared pages once per executor (RSS), so budget them in `memoryOverhead` per executor.
+```mermaid
+flowchart TB
+    subgraph NODE["1 node (EC2 instance)"]
+        direction TB
+ 
+        subgraph E1["Executor 1 (JVM)"]
+            direction TB
+            S1["FastTextScorer<br/>load ×1"]
+            V1["vocab HashMap<br/>copied into heap"]
+            M1["mmap view<br/>no copy"]
+        end
+        subgraph E2["Executor 2 (JVM)"]
+            direction TB
+            S2["FastTextScorer<br/>load ×1"]
+            V2["vocab HashMap<br/>copied into heap"]
+            M2["mmap view<br/>no copy"]
+        end
+        subgraph E3["Executor 3 (JVM)"]
+            direction TB
+            S3["FastTextScorer<br/>load ×1"]
+            V3["vocab HashMap<br/>copied into heap"]
+            M3["mmap view<br/>no copy"]
+        end
+ 
+        PC["OS page cache: matrices ~2.3 GB × 1<br/>shared by every executor on this node"]
+        DISK["Node-local disk (copied from S3 in PR-8)<br/>manifest.json · input_matrix.f32 · output_matrix.f32 · vocab.txt · labels.txt"]
+ 
+        M1 --> PC
+        M2 --> PC
+        M3 --> PC
+        DISK -->|pages read on first use| PC
+    end
+ 
+    classDef perExec fill:#E1F5EE,stroke:#0F6E56,color:#085041
+    classDef heap fill:#FAECE7,stroke:#993C1D,color:#712B13
+    classDef view fill:#F1EFE8,stroke:#888780,color:#2C2C2A
+    classDef shared fill:#EEEDFE,stroke:#534AB7,stroke-width:2px,color:#3C3489
+    class S1,S2,S3 perExec
+    class V1,V2,V3 heap
+    class M1,M2,M3,DISK view
+    class PC shared
+```
 
 PR-8 · fastText Spark integration + benchmark
 Column API wiring: q_ft_score via the JVM scorer (PR-7); q_lid_lang / q_lid_score
