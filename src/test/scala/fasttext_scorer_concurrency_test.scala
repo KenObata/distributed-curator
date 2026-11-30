@@ -19,15 +19,14 @@ class FastTextScorerConcurrencyTest extends AnyFunSuite {
   private val numThreads: Int = 16
 
   /**
-   * Run `task` numCalls times across numThreads threads at once, return every result.
-   * Use generic T because:
-   *     - test type 1 returns FastTextScorer
-   *     - test type 2 List[Option[Double]]
+   * Run `task` numCalls times across numThreads threads at once, return every result. Use generic T because:
+   *   - test type 1 returns FastTextScorer
+   *   - test type 2 List[Option[Double]]
    */
   private def runConcurrently[T](numCalls: Int, task: () => T): List[T] = {
     val pool: ExecutorService = Executors.newFixedThreadPool(numThreads)
     try {
-        // create a list of callable functions. yield returns IndexedSeq instead of List
+      // create a list of callable functions. yield returns IndexedSeq instead of List
       val calls: IndexedSeq[Callable[T]] = for (_ <- 1 to numCalls) yield new Callable[T] {
         def call(): T = task()
       }
