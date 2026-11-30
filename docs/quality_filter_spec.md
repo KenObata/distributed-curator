@@ -361,8 +361,8 @@ We split PR 7 into 2 pieces:
 flowchart TD
     T["Task 1 … N<br/>(all task threads in one executor)"]
  
-    Q["① qualityScorer (new)<br/><i>object FastTextScorerHolder</i><br/>fasttext/FastTextScorerHolder.scala"]
-    S["② slot.scorer (lazy val)<br/><i>class Slot</i><br/>fasttext/FastTextScorerHolder.scala"]
+    Q["① qualityScorer (new)<br/><i>object FastTextScorerWrapper</i><br/>fasttext/FastTextScorerWrapper.scala"]
+    S["② slot.scorer (lazy val)<br/><i>class Slot</i><br/>fasttext/FastTextScorerWrapper.scala"]
     R["2nd+ threads<br/>get the same FastTextScorer back immediately"]
  
     F["③ forQualityModel (first thread only)<br/><i>object FastTextScorer</i><br/>fasttext/FastTextScorer.scala"]
