@@ -357,6 +357,36 @@ We split PR 7 into 2 pieces:
   - Immutable shared matrices, per-thread scratch, one-instance-per-executor.
   - Tested for thread-safety under real concurrent access.
 
+  ```mermaid
+flowchart TD
+    T["Task 1 … N<br/>(all task threads in one executor)"]
+ 
+    Q["① qualityScorer (new)<br/><i>object FastTextScorerHolder</i><br/>fasttext/FastTextScorerHolder.scala"]
+    S["② slot.scorer (lazy val)<br/><i>class Slot</i><br/>fasttext/FastTextScorerHolder.scala"]
+    R["2nd+ threads<br/>get the same FastTextScorer back immediately"]
+ 
+    F["③ forQualityModel (first thread only)<br/><i>object FastTextScorer</i><br/>fasttext/FastTextScorer.scala"]
+    L["④ load<br/><i>object FastTextModelLoader</i><br/>fasttext/FastTextModelLoader.scala"]
+    M["mmap ×2<br/><i>object RowMajorFloatMatrix</i><br/>fasttext/RowMajorFloatMatrix.scala"]
+    V["loadVocab → loadLines<br/><i>object FastTextModelLoader</i><br/>fasttext/FastTextModelLoader.scala"]
+    N["⑤ new FastTextScorer<br/><i>class FastTextScorer</i><br/>fasttext/FastTextScorer.scala"]
+ 
+    T --> Q --> S
+    S -.->|already built| R
+    S -->|first access| F
+    F --> L
+    L --> M
+    L --> V
+    F --> N
+ 
+    classDef added fill:#E1F5EE,stroke:#0F6E56,stroke-width:2px,color:#085041
+    classDef existing fill:#F1EFE8,stroke:#888780,color:#2C2C2A
+    classDef note fill:#FFFFFF,stroke:#B4B2A9,stroke-dasharray:4 3,color:#444441
+    class Q,S added
+    class T,F,L,M,V,N existing
+    class R note
+```
+
 PR-8 · fastText Spark integration + benchmark
 Column API wiring: q_ft_score via the JVM scorer (PR-7); q_lid_lang / q_lid_score
 via the existing Python pandas_udf scorer (lid.176.ftz, ~917 KB — tiny, so no
