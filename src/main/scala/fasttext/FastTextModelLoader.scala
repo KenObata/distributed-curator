@@ -19,6 +19,7 @@ import org.eclipse.collections.impl.map.mutable.primitive.ObjectIntHashMap
  * sharing relies on.
  */
 object FastTextModelLoader {
+  private[fasttext] val expectedFormatVersion: Int = 1
 
   /**
    * Byte-exact map key. Vocab lookup must match C++ std::string equality on raw bytes; decoding to java.lang.String
@@ -61,6 +62,13 @@ object FastTextModelLoader {
   def load(artifactDir: String): Loaded = {
     val dir      = Paths.get(artifactDir)
     val manifest = mapper.readTree(Files.readAllBytes(dir.resolve("manifest.json")))
+
+    // validation
+    val formatVersion: Int = manifest.get("format_version").asInt()
+    require(
+      formatVersion == expectedFormatVersion,
+      s"manifest format_version=$formatVersion, this loader expects $expectedFormatVersion"
+    )
 
     val config = readConfig(manifest.get("config"))
     validateSupported(config)
