@@ -387,6 +387,54 @@ flowchart TD
     class R note
 ```
 
+#### How does infra look like with PR7b
+what is per executor vs per node
+    - Per executor (one JVM): FastTextScorer + load, vocab HashMap (heap copy), mmap view (no copy).
+    - Per node: the ~2.3 GB matrices live once in the OS page cache, shared by every executor that maps the same `.f32` on node-local disk.
+    - YARN still counts the shared pages once per executor (RSS), so budget them in `memoryOverhead` per executor.
+```mermaid
+flowchart TB
+    subgraph NODE["1 node (EC2 instance)"]
+        direction TB
+ 
+        subgraph E1["Executor 1 (JVM)"]
+            direction TB
+            S1["FastTextScorer<br/>load ×1"]
+            V1["vocab HashMap<br/>copied into heap"]
+            M1["mmap view<br/>no copy"]
+        end
+        subgraph E2["Executor 2 (JVM)"]
+            direction TB
+            S2["FastTextScorer<br/>load ×1"]
+            V2["vocab HashMap<br/>copied into heap"]
+            M2["mmap view<br/>no copy"]
+        end
+        subgraph E3["Executor 3 (JVM)"]
+            direction TB
+            S3["FastTextScorer<br/>load ×1"]
+            V3["vocab HashMap<br/>copied into heap"]
+            M3["mmap view<br/>no copy"]
+        end
+ 
+        PC["OS page cache: matrices ~2.3 GB × 1<br/>shared by every executor on this node"]
+        DISK["Node-local disk (copied from S3 in PR-8)<br/>manifest.json · input_matrix.f32 · output_matrix.f32 · vocab.txt · labels.txt"]
+ 
+        M1 --> PC
+        M2 --> PC
+        M3 --> PC
+        DISK -->|pages read on first use| PC
+    end
+ 
+    classDef perExec fill:#E1F5EE,stroke:#0F6E56,color:#085041
+    classDef heap fill:#FAECE7,stroke:#993C1D,color:#712B13
+    classDef view fill:#F1EFE8,stroke:#888780,color:#2C2C2A
+    classDef shared fill:#EEEDFE,stroke:#534AB7,stroke-width:2px,color:#3C3489
+    class S1,S2,S3 perExec
+    class V1,V2,V3 heap
+    class M1,M2,M3,DISK view
+    class PC shared
+```
+
 PR-8 · fastText Spark integration + benchmark
 Column API wiring: q_ft_score via the JVM scorer (PR-7); q_lid_lang / q_lid_score
 via the existing Python pandas_udf scorer (lid.176.ftz, ~917 KB — tiny, so no
