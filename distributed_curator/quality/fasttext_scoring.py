@@ -161,7 +161,9 @@ def compute_fasttext_quality_scores(
     return df.withColumn(QUALITY_SCORE_COLUMN, quality_udf(F.col(text_column)))
 
 
-def compute_fasttext_quality_scores_jvm(df: DataFrame, text_column: str, config: FastTextConfig) -> DataFrame:
+def compute_fasttext_quality_scores_jvm(
+    df: DataFrame, text_column: str = "text", config: FastTextConfig | None = None
+) -> DataFrame:
     """JVM path: register the Scala UDF and append ``q_ft_score``.
 
     The Scala side loads one FastTextScorer per executor on first call
@@ -176,6 +178,8 @@ def compute_fasttext_quality_scores_jvm(df: DataFrame, text_column: str, config:
     """
     if not config.quality_artifact_dir:
         raise ValueError("config.quality_artifact_dir must be set for implementation='jvm'")
+    # text_column must exist and q_ft_score must not already exist.
+    _validate(df, text_column, [QUALITY_SCORE_COLUMN])
 
     spark: SparkSession = df.sparkSession
     # Idempotent: re-registering the same name just replaces the function.

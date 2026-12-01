@@ -22,7 +22,7 @@ object FastTextQualityUDF {
       - so in the UDF, return can be Option[Double] and let Spark handle convert none -> NULL
      */
     if (text == null) {
-      null
+      None
     } else {
       require(artifactDir != null, "artifact_dir must not be NULL")
       val qualityScorer: FastTextScorer = FastTextScorerWrapper.qualityScorer(artifactDir)
