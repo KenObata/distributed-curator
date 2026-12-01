@@ -38,7 +38,7 @@ import logging
 from typing import TYPE_CHECKING
 
 import pyspark.sql.functions as F
-from pyspark.sql import DataFrame
+from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.types import DoubleType, StringType, StructField, StructType
 
 from distributed_curator.quality.config import FastTextConfig
@@ -60,6 +60,7 @@ _LABEL_PREFIX = "__label__"
 # the executor's Python worker process (one entry per process — the 28-copies
 # caveat in this module's docstring).
 _MODEL_CACHE: dict = {}
+_JVM_QUALITY_UDF_NAME = "fasttext_quality_score"
 
 
 def _load_model(model_path: str) -> fasttext.FastText._FastText:
@@ -158,6 +159,40 @@ def compute_fasttext_quality_scores(
 
     logger.info(f"fastText quality scoring (oracle path) on text_column='{text_column}'")
     return df.withColumn(QUALITY_SCORE_COLUMN, quality_udf(F.col(text_column)))
+
+
+def compute_fasttext_quality_scores_jvm(
+    df: DataFrame, text_column: str = "text", config: FastTextConfig | None = None
+) -> DataFrame:
+    """JVM path: register the Scala UDF and append ``q_ft_score``.
+
+    The Scala side loads one FastTextScorer per executor on first call
+    (FastTextScorerWrapper) and applies DCLM normalization itself.
+
+    config.quality_artifact_dir contains:
+    - manifest.json
+    - vocab.txt
+    - labels.txt
+    - input_matrix.f32
+    - output_matrix.f32
+    """
+    if config is None or not config.quality_artifact_dir:
+        raise ValueError("config.quality_artifact_dir must be set for implementation='jvm'")
+    # text_column must exist and q_ft_score must not already exist.
+    _validate(df, text_column, [QUALITY_SCORE_COLUMN])
+
+    spark: SparkSession = df.sparkSession
+    # Idempotent: re-registering the same name just replaces the function.
+    spark._jvm.fasttext.FastTextQualityUDF.registerUdf(spark._jsparkSession)
+
+    logger.info(
+        f"fastText quality scoring (jvm path) on text_column='{text_column}', "
+        f"artifact_dir='{config.quality_artifact_dir}'"
+    )
+    return df.withColumn(
+        QUALITY_SCORE_COLUMN,
+        F.call_function(_JVM_QUALITY_UDF_NAME, F.col(text_column), F.lit(config.quality_artifact_dir)),
+    )
 
 
 def compute_language_scores(
