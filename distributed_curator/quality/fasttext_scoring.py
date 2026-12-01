@@ -38,7 +38,7 @@ import logging
 from typing import TYPE_CHECKING
 
 import pyspark.sql.functions as F
-from pyspark.sql import DataFrame
+from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.types import DoubleType, StringType, StructField, StructType
 
 from distributed_curator.quality.config import FastTextConfig
@@ -161,16 +161,23 @@ def compute_fasttext_quality_scores(
     return df.withColumn(QUALITY_SCORE_COLUMN, quality_udf(F.col(text_column)))
 
 
-def _compute_quality_scores_jvm(df: DataFrame, text_column: str, config: FastTextConfig) -> DataFrame:
+def compute_quality_scores_jvm(df: DataFrame, text_column: str, config: FastTextConfig) -> DataFrame:
     """JVM path: register the Scala UDF and append ``q_ft_score``.
 
     The Scala side loads one FastTextScorer per executor on first call
     (FastTextScorerWrapper) and applies DCLM normalization itself.
+
+    config.quality_artifact_dir contains:
+    - manifest.json
+    - vocab.txt
+    - labels.txt
+    - input_matrix.f32
+    - output_matrix.f32
     """
     if not config.quality_artifact_dir:
         raise ValueError("config.quality_artifact_dir must be set for implementation='jvm'")
 
-    spark = df.sparkSession
+    spark: SparkSession = df.sparkSession
     # Idempotent: re-registering the same name just replaces the function.
     spark._jvm.fasttext.FastTextQualityUDF.registerUdf(spark._jsparkSession)
 

@@ -354,9 +354,17 @@ class FastTextConfig:
 
     negative_label is the class whose probability gets inverted to produce
     P(high quality), matching DCLM's classify_fasttext_hq_prob.
+
+    config.quality_artifact_dir contains:
+    - manifest.json
+    - vocab.txt
+    - labels.txt
+    - input_matrix.f32
+    - output_matrix.f32
     """
 
     quality_model_path: str | None = None
+    quality_artifact_dir: str | None = None
     lid_model_path: str | None = None
 
     # __label__cc stands for common crawl and it's negative because it's raw text from the web
