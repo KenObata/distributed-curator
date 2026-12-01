@@ -161,7 +161,7 @@ def compute_fasttext_quality_scores(
     return df.withColumn(QUALITY_SCORE_COLUMN, quality_udf(F.col(text_column)))
 
 
-def compute_quality_scores_jvm(df: DataFrame, text_column: str, config: FastTextConfig) -> DataFrame:
+def compute_fasttext_quality_scores_jvm(df: DataFrame, text_column: str, config: FastTextConfig) -> DataFrame:
     """JVM path: register the Scala UDF and append ``q_ft_score``.
 
     The Scala side loads one FastTextScorer per executor on first call

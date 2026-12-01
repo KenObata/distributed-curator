@@ -5,8 +5,8 @@ from distributed_curator.quality.config import (
 )
 from distributed_curator.quality.fasttext_scoring import (
     compute_fasttext_quality_scores,
+    compute_fasttext_quality_scores_jvm,
     compute_language_scores,
-    compute_quality_scores_jvm,
 )
 from distributed_curator.quality.heuristics import SCORE_COLUMN_GROUPS, compute_heuristic_scores
 
@@ -17,7 +17,7 @@ __all__ = [
     "FastTextConfig",
     "HeuristicConfig",
     "compute_fasttext_quality_scores",
+    "compute_fasttext_quality_scores_jvm",
     "compute_heuristic_scores",
     "compute_language_scores",
-    "compute_quality_scores_jvm",
 ]
