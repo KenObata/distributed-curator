@@ -176,7 +176,7 @@ def compute_fasttext_quality_scores_jvm(
     - input_matrix.f32
     - output_matrix.f32
     """
-    if not config.quality_artifact_dir:
+    if config is None or not config.quality_artifact_dir:
         raise ValueError("config.quality_artifact_dir must be set for implementation='jvm'")
     # text_column must exist and q_ft_score must not already exist.
     _validate(df, text_column, [QUALITY_SCORE_COLUMN])
