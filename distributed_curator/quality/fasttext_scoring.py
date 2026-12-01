@@ -60,6 +60,7 @@ _LABEL_PREFIX = "__label__"
 # the executor's Python worker process (one entry per process — the 28-copies
 # caveat in this module's docstring).
 _MODEL_CACHE: dict = {}
+_JVM_QUALITY_UDF_NAME = "fasttext_quality_score"
 
 
 def _load_model(model_path: str) -> fasttext.FastText._FastText:
@@ -158,6 +159,29 @@ def compute_fasttext_quality_scores(
 
     logger.info(f"fastText quality scoring (oracle path) on text_column='{text_column}'")
     return df.withColumn(QUALITY_SCORE_COLUMN, quality_udf(F.col(text_column)))
+
+
+def _compute_quality_scores_jvm(df: DataFrame, text_column: str, config: FastTextConfig) -> DataFrame:
+    """JVM path: register the Scala UDF and append ``q_ft_score``.
+
+    The Scala side loads one FastTextScorer per executor on first call
+    (FastTextScorerWrapper) and applies DCLM normalization itself.
+    """
+    if not config.quality_artifact_dir:
+        raise ValueError("config.quality_artifact_dir must be set for implementation='jvm'")
+
+    spark = df.sparkSession
+    # Idempotent: re-registering the same name just replaces the function.
+    spark._jvm.fasttext.FastTextQualityUDF.registerUdf(spark._jsparkSession)
+
+    logger.info(
+        f"fastText quality scoring (jvm path) on text_column='{text_column}', "
+        f"artifact_dir='{config.quality_artifact_dir}'"
+    )
+    return df.withColumn(
+        QUALITY_SCORE_COLUMN,
+        F.call_function(_JVM_QUALITY_UDF_NAME, F.col(text_column), F.lit(config.quality_artifact_dir)),
+    )
 
 
 def compute_language_scores(
