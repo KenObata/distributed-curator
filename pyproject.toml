@@ -22,7 +22,7 @@ build-backend = "setuptools.build_meta"
 
 # includes these dependencies when developers run pip install distributed-curator[dev]
 [project.optional-dependencies]
-dev = ["pytest", "ruff", "build", "twine", "pandas", "boto3"]
+dev = ["pytest", "ruff", "ty", "build", "twine", "pandas", "boto3"]
 
 # ==============================================================================
 # project metadata
@@ -158,9 +158,6 @@ filterwarnings = [
 # ==============================================================================
 # TY
 # ==============================================================================
-[project.optional-dependencies]
-dev = ["pytest", "ruff", "ty", "build", "twine", "pandas", "boto3"]
-
 [tool.ty.environment]
 python-version = "3.9"
 
