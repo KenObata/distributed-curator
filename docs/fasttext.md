@@ -70,10 +70,11 @@ small for whole-document language ID, which is how this layer uses it.
 Models expect UTF-8 input. Labels are ISO-639 codes prefixed with
 `__label__`; we strip the prefix and emit `q_lid_lang` / `q_lid_score`.
 
-## Memory: why this path is the oracle, not production
+## Memory: why quality scoring runs on the JVM
 
-The Python scorer in `fasttext_scoring.py` loads the model inside a
-`pandas_udf`, so it lives in the **Python worker process**. Spark starts one
+A Python scorer loads the model inside a `pandas_udf`, so it lives in the
+**Python worker process**. LID still runs this way (see "Known limitation"
+below). Spark starts one
 worker per concurrent task slot, so the model is duplicated per slot:
 
 | | 2.39 GB quality model | `lid.176.ftz` |
@@ -81,7 +82,7 @@ worker per concurrent task slot, so the model is duplicated per slot:
 | Per executor (4 task slots) | ~9.6 GB | ~3.7 MB |
 | Per r6gd.8xlarge node (28 slots) | **~67 GB** | ~26 MB |
 
-The production scorer (Phase 2b) memory-maps the converted `.f32` matrices
+The JVM quality scorer memory-maps the converted `.f32` matrices
 (`FileChannel.map`, read-only) once per **executor**. Task slots are threads
 sharing one address space, so it is one mapping per executor by construction.
 The input matrix (~2.31 GB) exceeds Java's ~2 GiB single-mapping limit, so it
@@ -91,7 +92,7 @@ The mapping is **off-heap**: it does not count against `spark.executor.memory`,
 but the pages count toward the executor process's resident memory once touched,
 and YARN enforces its container limit on that. Size the ~2.3 GB model into
 `spark.executor.memoryOverhead`, not the heap, or YARN may kill the container
-under load. Use the Python path for fixtures, correctness work, and small runs.
+under load.
 
 ## Python environment caveat
 
@@ -126,19 +127,26 @@ huggingface-cli download mlfoundations/fasttext-oh-eli5 \
 curl -O https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.ftz
 ```
 
-Then point the config at the local paths:
+Convert the quality classifier to JVM artifacts (see "fasttext convert"
+below), then point the config at the artifact directory and the LID model:
 
 ```python
-from distributed_curator.quality.config import FastTextConfig
+from distributed_curator.quality import (
+    FastTextConfig,
+    compute_fasttext_quality_scores_jvm,
+    compute_language_scores,
+)
 
 config = FastTextConfig(
-    quality_model_path="/mnt/models/openhermes_reddit_eli5_vs_rw_v2_bigram_200k_train.bin",
+    quality_artifact_dir="/mnt/models/oh-eli5",  # output of fasttext_convert
     lid_model_path="/mnt/models/lid.176.ftz",
 )
+df = compute_fasttext_quality_scores_jvm(df, text_column="text", config=config)  # q_ft_score
+df = compute_language_scores(df, text_column="text", config=config)  # q_lid_lang, q_lid_score
 ```
 
-Paths must resolve on **every executor**. This oracle path does not
-distribute models; cluster-wide distribution (S3 pull to node-local disk) is
+Paths must resolve on **every executor**. Models are not distributed
+automatically; cluster-wide distribution (S3 pull to node-local disk) is
 part of the production scorer's integration.
 
 # fasttext convert

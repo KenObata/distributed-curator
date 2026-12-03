@@ -26,13 +26,11 @@ from pyspark.sql.types import StringType, StructField, StructType
 
 from distributed_curator.quality.config import FastTextConfig
 from distributed_curator.quality.fasttext_scoring import (
-    compute_fasttext_quality_scores,
     compute_language_scores,
     normalize_text,
 )
 
 FIXTURE_DIR = os.path.join(os.path.dirname(__file__), "fixtures")
-QUALITY_MODEL = os.path.join(FIXTURE_DIR, "tiny_quality_model.bin")
 LID_MODEL = os.path.join(FIXTURE_DIR, "tiny_lid_model.bin")
 GOLDEN = os.path.join(FIXTURE_DIR, "fasttext_golden.json")
 
@@ -69,7 +67,7 @@ def load_golden() -> list[dict]:
 
 
 def fixture_config() -> FastTextConfig:
-    return FastTextConfig(quality_model_path=QUALITY_MODEL, lid_model_path=LID_MODEL)
+    return FastTextConfig(lid_model_path=LID_MODEL)
 
 
 class TestNormalizationSemantics:
@@ -97,16 +95,6 @@ class TestNormalizationSemantics:
 class TestFastTextGoldenParity:
     """Spark scorer reproduces the official-fastText oracle values exactly."""
 
-    def test_quality_scores_match_golden(self, spark):
-        golden = load_golden()
-        schema = StructType([StructField("doc_id", StringType(), False), StructField("text", StringType(), True)])
-        df = spark.createDataFrame([(d["doc_id"], d["text"]) for d in golden], schema)
-        rows = {r["doc_id"]: r for r in compute_fasttext_quality_scores(df, config=fixture_config()).collect()}
-        for doc in golden:
-            expected = doc["expected"]["q_ft_score"]
-            actual = rows[doc["doc_id"]]["q_ft_score"]
-            assert values_equal(actual, expected), f"{doc['doc_id']}.q_ft_score: got {actual}, oracle {expected}"
-
     def test_language_scores_match_golden(self, spark):
         golden = load_golden()
         schema = StructType([StructField("doc_id", StringType(), False), StructField("text", StringType(), True)])
@@ -119,18 +107,6 @@ class TestFastTextGoldenParity:
                     f"{doc['doc_id']}.{column}: got {actual}, oracle {doc['expected'][column]}"
                 )
 
-    def test_newline_normalization_is_score_invariant(self, spark):
-        """Same text with different line breaks must score identically.
-
-        This is the behavioral consequence of DCLM's normalization, and the
-        reason we copied it verbatim rather than inventing our own.
-        """
-        base = "explain the reason carefully because evidence matters"
-        variants = [base, base.replace(" ", "\n", 1), base.replace(" ", "\r\n", 1), f"  {base}  "]
-        df = spark.createDataFrame([(f"v{i}", t) for i, t in enumerate(variants)], ["doc_id", "text"])
-        scores = [r["q_ft_score"] for r in compute_fasttext_quality_scores(df, config=fixture_config()).collect()]
-        assert all(values_equal(s, scores[0]) for s in scores), scores
-
 
 @requires_fasttext
 class TestFastTextContract:
@@ -140,8 +116,6 @@ class TestFastTextContract:
         schema = StructType([StructField("doc_id", StringType(), False), StructField("text", StringType(), True)])
         df = spark.createDataFrame([("d1", None)], schema)
         config = fixture_config()
-        row = compute_fasttext_quality_scores(df, config=config).collect()[0]
-        assert row["q_ft_score"] is None
         row = compute_language_scores(df, config=config).collect()[0]
         assert row["q_lid_lang"] is None
         assert row["q_lid_score"] is None
@@ -152,33 +126,9 @@ class TestFastTextContract:
         assert result.collect()[0]["meta"] == "keep"
         assert not any(c.startswith("_q_") for c in result.columns)
 
-    def test_row_count_preserved(self, spark):
-        df = spark.createDataFrame([(f"d{i}", "widgets now") for i in range(7)], ["doc_id", "text"])
-        assert compute_fasttext_quality_scores(df, config=fixture_config()).count() == 7
-
-    def test_custom_text_column(self, spark):
-        df = spark.createDataFrame([("d1", "widgets now")], ["doc_id", "content"])
-        result = compute_fasttext_quality_scores(df, text_column="content", config=fixture_config())
-        assert "q_ft_score" in result.columns
-
-    def test_missing_text_column_raises(self, spark):
-        df = spark.createDataFrame([("d1", "x")], ["doc_id", "text"])
-        with pytest.raises(ValueError, match="not found"):
-            compute_fasttext_quality_scores(df, text_column="nope", config=fixture_config())
-
-    def test_column_collision_raises(self, spark):
-        df = spark.createDataFrame([("d1", "x", 0.5)], ["doc_id", "text", "q_ft_score"])
-        with pytest.raises(ValueError, match="already exist"):
-            compute_fasttext_quality_scores(df, config=fixture_config())
-
 
 class TestConfigValidation:
     """Config errors are raised on the driver, before any model load."""
-
-    def test_missing_quality_model_path_raises(self, spark):
-        df = spark.createDataFrame([("d1", "x")], ["doc_id", "text"])
-        with pytest.raises(ValueError, match="quality_model_path"):
-            compute_fasttext_quality_scores(df, config=FastTextConfig())
 
     def test_missing_lid_model_path_raises(self, spark):
         df = spark.createDataFrame([("d1", "x")], ["doc_id", "text"])

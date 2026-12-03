@@ -352,9 +352,6 @@ class FastTextConfig:
     See docs/fasttext.md for download instructions, sizes, and licenses. Paths
     must resolve on every executor.
 
-    negative_label is the class whose probability gets inverted to produce
-    P(high quality), matching DCLM's classify_fasttext_hq_prob.
-
     config.quality_artifact_dir contains:
     - manifest.json
     - vocab.txt
@@ -363,12 +360,8 @@ class FastTextConfig:
     - output_matrix.f32
     """
 
-    quality_model_path: str | None = None
     quality_artifact_dir: str | None = None
     lid_model_path: str | None = None
-
-    # __label__cc stands for common crawl and it's negative because it's raw text from the web
-    negative_label: str = "__label__cc"
 
     # DCLM's published threshold for the OH2.5+ELI5 classifier. Documented for
     # reference only: this layer emits scores; filtering is a separate step.
