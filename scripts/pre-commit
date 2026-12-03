@@ -123,6 +123,20 @@ if $HAS_PY || $HAS_TEST_JSON || $HAS_PYX; then
             printf "       Install: ${YELLOW}pip install ruff${NC}\n"
         fi
 
+        # ── 2b. Type check (ty) ───────────────────────────────────────────────
+        # Catches e.g. `config.x` on `FastTextConfig | None` (AttributeError at
+        # runtime) — ruff can't, it doesn't know types. Library code only.
+        STAGED_LIB_PY=$(echo "$STAGED_PY" | grep '^distributed_curator/' || true)
+        if [[ -n "$STAGED_LIB_PY" ]]; then
+            if command -v ty &>/dev/null; then
+                printf "  Running ty ...\n"
+                run_step "ty" ty check $STAGED_LIB_PY
+            else
+                printf "  ${SKIP} ty not found — skipping type check\n"
+                printf "       Install: ${YELLOW}pip install -e '.[dev]'${NC}\n"
+            fi
+        fi
+
         # ── 3. PySpark persist check ──────────────────────────────────────────
         if [[ -f scripts/check_spark_persist.py ]]; then
             printf "  Running PySpark persist check ...\n"

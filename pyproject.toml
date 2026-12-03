@@ -22,7 +22,7 @@ build-backend = "setuptools.build_meta"
 
 # includes these dependencies when developers run pip install distributed-curator[dev]
 [project.optional-dependencies]
-dev = ["pytest", "ruff", "build", "twine", "pandas", "boto3"]
+dev = ["pytest", "ruff", "ty", "build", "twine", "pandas", "boto3"]
 
 # ==============================================================================
 # project metadata
@@ -154,3 +154,17 @@ filterwarnings = [
     "ignore::DeprecationWarning:pyspark.*",
     "ignore::UserWarning:pyspark.*",
 ]
+
+# ==============================================================================
+# TY
+# ==============================================================================
+[tool.ty.environment]
+python-version = "3.9"
+
+[tool.ty.rules]
+# fasttext (lazy import) and Cython .so modules have no type info
+import-not-found = "ignore"
+# ty misreads PySpark's dynamically defined Column methods (F.when, .startswith)
+# and pandas_udf overloads — false positives, not our bugs
+missing-argument = "ignore"
+no-matching-overload = "ignore"
