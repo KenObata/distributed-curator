@@ -1,0 +1,136 @@
+# Quality pipeline User Guide
+
+
+## 1.User side code
+`run_quality_pipeline()` runs quality scorers and filters as **one ordered list of steps**.
+There is no mode flag: the step list *is* the recipe.
+
+```python
+from distributed_curator.quality.pipeline import FilterStep, ScorerStep, run_quality_pipeline
+
+result = run_quality_pipeline(df, steps, collect_filter_stats=True)  # lazy, no Spark job yet
+result.df.write.parquet("s3://bucket/curated/")                       # the only Spark job
+result.filter_stats()                                                 # rows in / out per filter
+```
+
+## 2.Explanation of Each Step 
+
+There are 2 types of operaiton in step. Either ScorerStep of FilterStep.
+| Step | What it does | Contract |
+|---|---|---|
+| `ScorerStep(name, fn)` | `fn(df) -> df` adds score columns | never drops rows |
+| `FilterStep(name, sql_expr)` | keeps rows where the Spark SQL expression is true | only drops rows |
+
+Step names must be unique. A typo in a `FilterStep` column name fails immediately at
+`run_quality_pipeline()` (Spark analyzes the filter eagerly and lists the available columns),
+not at the final write.
+
+### 2-1.ScorerStep | Score columns
+
+Filters are written against these columns, so this is the list to look at before writing a `FilterStep`.
+
+### `compute_language_scores` (fastText LID, `lid.176`)
+
+| Column | Type | Meaning |
+|---|---|---|
+| `q_lid_lang` | string | top language code, e.g. `en`, `ja` |
+| `q_lid_score` | double | confidence of that language, 0–1 |
+
+### `compute_fasttext_quality_scores_jvm` (DCLM fastText quality, JVM scorer)
+
+| Column | Type | Meaning |
+|---|---|---|
+| `q_ft_score` | double | probability the doc is high quality, 0–1; `NULL` when text is `NULL` |
+
+### `compute_heuristic_scores` (Gopher-style rules)
+
+Groups are switched on/off by `HeuristicConfig` flags. The n-gram group needs
+`implementation="kernel"` (compiled Cython extension); `"native"` omits it.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `q_heur_word_count` | int | words, excluding symbol-only tokens |
+| `q_heur_mean_word_len` | double | mean word length in chars |
+| `q_heur_hash_word_ratio`, `q_heur_ellipsis_word_ratio` | double | `#` / ellipsis tokens per word |
+| `q_heur_bullet_line_frac`, `q_heur_ellipsis_line_frac` | double | lines starting with a bullet / ending with an ellipsis |
+| `q_heur_alpha_word_frac` | double | words containing at least one letter |
+| `q_heur_stopword_count` | int | English stop words |
+| `q_heur_dup_line_frac`, `q_heur_dup_line_char_frac` | double | duplicated lines, by count / by chars |
+| `q_heur_dup_para_frac`, `q_heur_dup_para_char_frac` | double | duplicated paragraphs, by count / by chars |
+| `q_heur_top_ngram_char_frac_{2,3,4}` | double | chars in the most frequent n-gram (kernel only) |
+| `q_heur_dup_ngram_char_frac_{5..10}` | double | chars in duplicated n-grams (kernel only) |
+
+## 2-2. Filter Step | Filter stats
+
+`collect_filter_stats=True` attaches `DataFrame.observe()` row counters before and after each
+`FilterStep`. They are filled in during your own action (the write), so **no extra Spark job**.
+Off by default, so production plans stay plain filters.
+
+```python
+result = run_quality_pipeline(df, steps, collect_filter_stats=True)
+result.df.write.parquet("s3://bucket/curated/")
+for s in result.filter_stats():
+    print(f"{s.name:10} {s.rows_in:>12,} -> {s.rows_out:>12,}  kept_ratio {s.kept_ratio:.1%}")
+```
+
+```
+lang_en       1,000,000 ->      450,000  kept_ratio 45.0%
+gopher_len      450,000 ->      300,000  kept_ratio 66.7%
+hq              300,000 ->       45,000  kept_ratio 15.0%
+```
+
+Read it as a funnel: each filter's `rows_in` is the previous filter's `rows_out`
+(scorers never drop rows). Share of the original input kept: `s.rows_out / stats[0].rows_in`.
+
+Rules:
+
+- Read `filter_stats()` **after** an action on `result.df`; before that, reading a count blocks.
+- Counts come from the **first** action only. Call `run_quality_pipeline()` again for a fresh run.
+- Empty list when `collect_filter_stats=False`.
+
+## 3.For users: more options to write user code
+
+In general, quality filtering on large corpus has 2 ways to fetch data.
+One approach is filter data early (section 3-2). 
+Another approach is score against all docs first, then don't filter at all (section 3-1).
+This library supports both. It is flexible that users can define the order of steps on their own.
+
+### 3-1.Analysis mode: score everything, filter nothing
+
+Use it to look at score distributions before choosing thresholds. Every row is kept.
+
+```python
+steps = [
+    ScorerStep("lid", partial(compute_language_scores, config=ft_config)),
+    ScorerStep("heuristics", partial(compute_heuristic_scores, implementation="kernel")),
+    ScorerStep("fasttext", partial(compute_fasttext_quality_scores_jvm, config=ft_config)),
+]
+scored = run_quality_pipeline(df, steps).df
+```
+
+### 3-2. DCLM-style cascade: filter early
+
+Cheap filters first, so expensive scorers only see surviving rows
+(fastText below scores English rows only).
+
+```python
+steps = [
+    ScorerStep("lid", partial(compute_language_scores, config=ft_config)),
+    FilterStep("lang_en", "q_lid_lang = 'en' AND q_lid_score >= 0.65"),
+    ScorerStep("heuristics", partial(compute_heuristic_scores, implementation="kernel")),
+    FilterStep("gopher_len", "q_heur_word_count BETWEEN 50 AND 100000 AND q_heur_mean_word_len BETWEEN 3 AND 10"),
+    ScorerStep("fasttext", partial(compute_fasttext_quality_scores_jvm, config=ft_config)),
+    FilterStep("hq", "q_ft_score > 0.2"),
+]
+```
+
+Thresholds above are examples; tune them on your own data with filter stats.
+
+### Percentile caveat
+
+A cutoff like "keep the top 10% by `q_ft_score`" depends on **which rows it is computed over**.
+In the cascade, fastText only sees rows that passed the earlier filters, so the top 10% *after*
+`lang_en` and `gopher_len` is a different (higher) cutoff than the top 10% of the raw crawl.
+State the population whenever you quote a percentile, and compute it at the same point in
+the step list where the filter will run.
+
