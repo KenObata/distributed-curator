@@ -1,7 +1,7 @@
 # Quality pipeline User Guide
 
 
-## 1.User side ccode
+## 1.User side code
 `run_quality_pipeline()` runs quality scorers and filters as **one ordered list of steps**.
 There is no mode flag: the step list *is* the recipe.
 
