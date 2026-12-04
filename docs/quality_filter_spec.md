@@ -205,7 +205,7 @@ To enable model load in scala JVM, we can't use .bin
 
 ## Phase 4 — Composition + filter step.
 
- A `QualityPipeline` that chains any subset of layers; a filter step supporting **two threshold modes**: (a) static — user-supplied SQL expression over score columns, and (b) **dynamic percentile thresholding** — "keep top X% by score" with the cutoff computed on-corpus via `approxQuantile` (this is a first-class feature, not an example: DCLM's own tooling ships a hardcoded threshold and lists dynamic percentile computation as an open gap — this feature is a headline differentiator; document the relativeError/accuracy tradeoff and benchmark the quantile pass separately); an end-to-end example notebook/script: WET sample → all 2 score layers (heauristic + astText) → dynamic-threshold filter → summary stats (score distributions, retention rate per rule).
+ A `run_quality_pipeline()` that chains any subset of layers; a filter step supporting **two threshold modes**: (a) static — user-supplied SQL expression over score columns, and (b) **dynamic percentile thresholding** — "keep top X% by score" with the cutoff computed on-corpus via `approxQuantile` (this is a first-class feature, not an example: DCLM's own tooling ships a hardcoded threshold and lists dynamic percentile computation as an open gap — this feature is a headline differentiator; document the relativeError/accuracy tradeoff and benchmark the quantile pass separately); an end-to-end example notebook/script: WET sample → all 2 score layers (heauristic + astText) → dynamic-threshold filter → summary stats (score distributions, retention rate per rule).
 
 ## Phase 5 — Benchmark + release
 
@@ -452,7 +452,7 @@ otherwise, LID stays on Python — no speculative JVM tree work.
 
 ## Chain D: composition + filtering
 
-PR-9 · QualityPipeline: ordered steps + static filter
+PR-9 · run_quality_pipeline(): ordered steps + static filter
 Pipeline = ordered list of scorer|filter steps (no mode flag). Static filter =
 SQL expression step; retention rate reported per filter step; scorers never
 drop rows (contract test). Docs: "analysis mode" vs "DCLM-style cascade"
