@@ -1,11 +1,11 @@
 package fasttext
 
+import fasttext.cpp_mirror.ByteVocabMap
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 import java.util.{Arrays => JArrays}
 
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
-import org.eclipse.collections.impl.map.mutable.primitive.ObjectIntHashMap
 
 /**
  * Loads the converted fastText artifacts produced by PR-6's `fasttext_convert.py`. Never parses Facebook's binary
@@ -52,7 +52,7 @@ object FastTextModelLoader {
     val config: Config,
     val inputMatrix: RowMajorFloatMatrix,
     val outputMatrix: RowMajorFloatMatrix,
-    val word2Id: ObjectIntHashMap[ByteKey],
+    val word2Id: ByteVocabMap,
     val labels: Array[String]
   )
 
@@ -96,10 +96,17 @@ object FastTextModelLoader {
     require(outputMatrix.rows == config.nLabels, "output rows != n_labels")
     require(inputMatrix.cols == config.dim && outputMatrix.cols == config.dim, "matrix cols != dim")
 
-    val word2Id = loadVocab(
-      dir.resolve(manifest.get("vocab").get("file").asText()),
+    // val word2Id = loadVocab(
+    //  dir.resolve(manifest.get("vocab").get("file").asText()),
+    //  config.nWords
+    // )
+    val vocabDotText: Array[Array[Byte]] =
+      loadLines(dir.resolve(manifest.get("vocab").get("file").asText()), config.nWords)
+    val word2Id: ByteVocabMap = ByteVocabMap.createMap(
+      vocabDotText,
       config.nWords
     )
+
     val labels = loadLines(
       dir.resolve(manifest.get("labels").get("file").asText()),
       config.nLabels
@@ -139,21 +146,6 @@ object FastTextModelLoader {
     require(spec.get("dtype").asText() == "float32", s"$name dtype != float32")
     require(spec.get("byte_order").asText() == "little", s"$name byte_order != little")
     require(spec.get("layout").asText() == "row_major", s"$name layout != row_major")
-  }
-
-  /**
-   * vocab.txt line i = input-matrix row i. Byte-exact keys; line split on 0x0A only, matching the converter's write
-   * format.
-   */
-  private def loadVocab(path: Path, expectedCount: Int): ObjectIntHashMap[ByteKey] = {
-    val lines = loadLines(path, expectedCount)
-    val map   = new ObjectIntHashMap[ByteKey](expectedCount)
-    var i     = 0
-    while (i < lines.length) {
-      map.put(new ByteKey(lines(i)), i)
-      i += 1
-    }
-    map
   }
 
   private def loadLines(path: Path, expectedCount: Int): Array[Array[Byte]] = {
