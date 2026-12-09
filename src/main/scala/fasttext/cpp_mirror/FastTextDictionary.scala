@@ -11,9 +11,6 @@ package fasttext.cpp_mirror
 import java.nio.charset.StandardCharsets
 
 import org.eclipse.collections.impl.list.mutable.primitive.IntArrayList
-import org.eclipse.collections.impl.map.mutable.primitive.ObjectIntHashMap
-
-import fasttext.FastTextModelLoader.ByteKey
 
 /**
  * Pure mirror of fastText's `Dictionary` class (src/dictionary.cc).
@@ -27,7 +24,7 @@ import fasttext.FastTextModelLoader.ByteKey
  * sharing contract).
  */
 final class FastTextDictionary(
-  word2Id: ObjectIntHashMap[ByteKey],
+  word2Id: ByteVocabMap,
   labelPrefix: String,
   wordNgrams: Int,
   nWords: Int,
@@ -85,6 +82,17 @@ final class FastTextDictionary(
   @inline private[fasttext] def isSeparator(b: Byte): Boolean = b == ' ' || b == '\n' || b == '\r' || b == '\t' ||
     b == 0x0b || b == 0x0c || b == 0x00
 
+  /* ByteVocabMap:
+    built once per FastTextDictionary (= once per executor)
+    `word2Id.getIfAbsent(new ByteKey(token), -1)` operation allocates and pass per token.
+    but ByteVocabMap is once per executor.
+    This ByteVocabMap will replace allocate per token like this:
+
+    val token = java.util.Arrays.copyOfRange(bytes, start, end)
+    val id    = word2Id.getIfAbsent(new ByteKey(token), -1)
+   */
+  // private val vocabMap: ByteVocabMap = ByteVocabMap.from(word2Id)
+
   private def addToken(
     bytes: Array[Byte],
     start: Int,
@@ -92,18 +100,26 @@ final class FastTextDictionary(
     ids: IntArrayList,
     wordHashes: IntArrayList
   ): Unit = {
-    val token = java.util.Arrays.copyOfRange(bytes, start, end)
-    val id    = word2Id.getIfAbsent(new ByteKey(token), -1)
+
+    val wordHash: Int = FastTextDictionary.fnv1aHash(bytes, start, end)
+    val id: Int =
+      word2Id.getLineNumber(
+        bytes,
+        start,
+        end,
+        wordHash
+      ) // hashing step was already done in ByteVocabMap before vocabMap.get is called:
+
     if (id >= 0) {
       ids.add(id)
-      wordHashes.add(fnv1aHash(token))
-    } else if (!startsWithLabelPrefix(token)) {
-      wordHashes.add(fnv1aHash(token))
+      wordHashes.add(wordHash)
+    } else if (!startsWithLabelPrefix(bytes, start, end)) {
+      // label-prefixed OutOfVocaburary token: dropped, matching getLine's label branch.
+      wordHashes.add(wordHash)
     }
-    // label-prefixed OOV token: dropped, matching getLine's label branch.
   }
 
-  private[fasttext] def startsWithLabelPrefix(token: Array[Byte]): Boolean = {
+  private[fasttext] def startsWithLabelPrefix(bytes: Array[Byte], start: Int, end: Int): Boolean = {
     /* In training data, each line is written like __label__hq text....
      C++ fasttext uses the prefix to tell labels apart from words
     ex)
@@ -112,37 +128,16 @@ final class FastTextDictionary(
       "__lab_x"     → false
       "buy"         → false
      */
-    if (token.length < labelPrefixBytes.length) return false
+    if (end - start < labelPrefixBytes.length) return false
     var i = 0
     while (i < labelPrefixBytes.length) {
-      if (token(i) != labelPrefixBytes(i)) return false
+      if (bytes(start + i) != labelPrefixBytes(i)) return false
       i += 1
     }
     true
   }
 
-  /**
-   * Dictionary::hash (dictionary.cc):
-   *
-   * uint32_t h = 2166136261; for (...) { h = h ^ uint32_t(int8_t(str[i])); h = h * 16777619; }
-   *
-   * The int8_t cast SIGN-EXTENDS bytes >= 0x80 before the XOR (GitHub issue #553: models were trained with signed-char
-   * semantics). Java bytes are already signed, so plain `h ^ b` promotes with sign extension and matches exactly. Int
-   * overflow on the multiply wraps mod 2^32, same as uint32_t.
-   *
-   * Verified against reference values computed from the C++ formula: "not" -> 699505802, "good" -> -94359080 (as
-   * int32), "</s>" -> -677604519, "日本語" -> 308035559.
-   */
-  private[fasttext] def fnv1aHash(token: Array[Byte]): Int = {
-    var h = FastTextDictionary.Fnv1aSeed
-    var i = 0
-    while (i < token.length) {
-      h = h ^ token(i) // byte -> int promotion sign-extends, as C++ does
-      h = h * FastTextDictionary.Fnv1aPrime
-      i += 1
-    }
-    h
-  }
+  private[fasttext] def fnv1aHash(token: Array[Byte]): Int = FastTextDictionary.fnv1aHash(token, 0, token.length)
 
   /**
    * Dictionary::addWordNgrams (dictionary.cc):
@@ -178,4 +173,29 @@ final class FastTextDictionary(
 object FastTextDictionary {
   private[fasttext] val Fnv1aSeed: Int  = 0x811c9dc5 // 2166136261 as int32
   private[fasttext] val Fnv1aPrime: Int = 16777619
+
+  private[fasttext] def fnv1aHash(b: Array[Byte], start: Int, end: Int): Int = {
+
+    /**
+     * Dictionary::hash (dictionary.cc):
+     *
+     * uint32_t h = 2166136261; for (...) { h = h ^ uint32_t(int8_t(str[i])); h = h * 16777619; }
+     *
+     * The int8_t cast SIGN-EXTENDS bytes >= 0x80 before the XOR (GitHub issue #553: models were trained with
+     * signed-char semantics). Java bytes are already signed, so plain `h ^ b` promotes with sign extension and matches
+     * exactly. Int overflow on the multiply wraps mod 2^32, same as uint32_t.
+     *
+     * Verified against reference values computed from the C++ formula: "not" -> 699505802, "good" -> -94359080 (as
+     * int32), "</s>" -> -677604519, "日本語" -> 308035559.
+     */
+    var h = Fnv1aSeed
+    var i = start
+    while (i < end) {
+      h = h ^ b(i) // sign-extends, as C++ int8_t cast
+      h = h * Fnv1aPrime
+      i += 1
+    }
+    h
+  }
+
 }
