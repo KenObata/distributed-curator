@@ -108,7 +108,7 @@ final class FastTextDictionary(
         start,
         end,
         wordHash
-      ) // hashing step was already done in ByteVocabMap before vocabMap.get is called:
+      ) // reuse wordHash: getLineNumber does not hash again
 
     if (id >= 0) {
       ids.add(id)
