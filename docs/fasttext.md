@@ -339,3 +339,68 @@ during export. `verify_export` loads the model a second time (sequentially, not
 concurrently with the first). For the ~2.39 GB production models this is
 comfortable on the conversion box; it is not intended to run on the EMR
 executors.
+
+## Optimization
+
+### Dictionary.scala
+
+flame graph identified that `addToken()` is one of slowest functions.
+This takes 3 loop passes:
+- hashCode (inside of `word2Id.getIfAbsent` to look up a key)
+- equal check
+- fnv1a
+
+```scala
+val token = java.util.Arrays.copyOfRange(bytes, start, end)
+val id    = word2Id.getIfAbsent(new ByteKey(token), -1)
+wordHashes.add(FastTextDictionary.fnv1aHash(token))
+```
+
+```mermaid
+flowchart LR
+  subgraph Current["Current: 2 allocations per token"]
+    direction LR
+    A1["slice<br/><small>in doc</small>"] --> A2["byte[]<br/><small>alloc 1</small>"] --> A3["ByteKey<br/><small>alloc 2</small>"]
+  end
+  subgraph Proposed["Proposed: 0 allocations per token"]
+    direction LR
+    B1["slice<br/><small>no copy</small>"] --> B2["ByteVocab.get<br/><small>compares in place</small>"]
+  end
+
+  classDef cur fill:#FAECE7,stroke:#993C1D,color:#712B13
+  classDef new fill:#E1F5EE,stroke:#0F6E56,color:#085041
+  classDef neutral fill:#F1EFE8,stroke:#5F5E5A,color:#444441
+  class A2,A3 cur
+  class B2 new
+  class A1,B1 neutral
+```
+
+### 2. Passes over the token bytes
+
+```mermaid
+flowchart TB
+  subgraph Current["Current: 3 passes over the same bytes"]
+    direction TB
+    C0["token bytes"] --> C1["hashCode"]
+    C0 --> C2["equals"]
+    C0 --> C3["fnv1a"]
+  end
+  subgraph Proposed["Proposed: in vocab 2 passes, out of vocab usually 1"]
+    direction TB
+    P0["token bytes"] --> P1["fnv1a → h"]
+    P1 --> P2["ByteVocab.get<br/><small>+1 compare on hit</small>"]
+    P1 --> P3["bigram hash<br/><small>reuses h</small>"]
+  end
+
+  classDef cur fill:#FAECE7,stroke:#993C1D,color:#712B13
+  classDef new fill:#E1F5EE,stroke:#0F6E56,color:#085041
+  classDef neutral fill:#F1EFE8,stroke:#5F5E5A,color:#444441
+  class C1,C2,C3 cur
+  class P1,P2,P3 new
+  class C0,P0 neutral
+```
+
+| Token kind | Current | Proposed |
+|---|---|---|
+| In vocab (most tokens) | 3 passes + 2 allocations | 2 passes (hash + one in-place compare), 0 allocations |
+| Out of vocab | 3 passes + 2 allocations | Usually 1 pass, 0 allocations |
