@@ -102,13 +102,12 @@ final class FastTextDictionary(
   ): Unit = {
 
     val wordHash: Int = FastTextDictionary.fnv1aHash(bytes, start, end)
-    val id: Int =
-      word2Id.getLineNumber(
-        bytes,
-        start,
-        end,
-        wordHash
-      ) // reuse wordHash: getLineNumber does not hash again
+    val id: Int = word2Id.getLineNumber(
+      bytes,
+      start,
+      end,
+      wordHash
+    ) // reuse wordHash: getLineNumber does not hash again
 
     if (id >= 0) {
       ids.add(id)
