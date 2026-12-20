@@ -9,12 +9,15 @@ import org.apache.spark.sql.SparkSession
  *   - NULL text -> NULL score (row is kept, the filter step decides).
  *   - The scorer is loaded once per executor by FastTextScorerWrapper (mmap, off-heap).
  *   - Normalization (TextNormalizer) happens inside FastTextScorer, not in Python.
+ *
+ * Usage: F.call_function( _JVM_QUALITY_UDF_NAME, F.col(text_column).cast("binary"), # Spark already holds text_column
+ * in UTF bytes, this is relabling F.lit(config.quality_artifact_dir), )
  */
 object FastTextQualityUDF {
 
   val UdfName: String = "fasttext_quality_score"
 
-  private val scoreFn: (String, String) => Option[Double] = (text: String, artifactDir: String) =>
+  private val scoreFn: (Array[Byte], String) => Option[Double] = (text: Array[Byte], artifactDir: String) =>
     /*
     return
     - score: Option[Double]:

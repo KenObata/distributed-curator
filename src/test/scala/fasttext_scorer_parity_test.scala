@@ -7,6 +7,7 @@ import scala.collection.JavaConverters._
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.scalatest.funsuite.AnyFunSuite
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
+import java.nio.charset.StandardCharsets.UTF_8
 
 /**
  * Parity gate for PR-7a: Scala scorer vs the official fastText (C++ via Python) oracle.
@@ -46,7 +47,7 @@ class FastTextScorerParityTest extends AnyFunSuite {
     val expected: Double = doc.get("expected").get("q_ft_score").asDouble()
 
     test(s"parity q_ft_score: $docId") {
-      val result: Option[Double] = scorer.score(text)
+      val result: Option[Double] = scorer.score(text.getBytes(UTF_8))
       assert(result != None, s"$docId: score returned None")
       val actual: Double = result.get
       val diff: Double   = math.abs(actual - expected)

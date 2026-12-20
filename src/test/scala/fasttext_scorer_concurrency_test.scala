@@ -5,6 +5,7 @@ import java.util.concurrent.{Callable, ExecutorService, Executors, Future, TimeU
 import scala.collection.JavaConverters._
 
 import org.scalatest.funsuite.AnyFunSuite
+import java.nio.charset.StandardCharsets.UTF_8
 
 /**
  * PR-7b gate: one FastTextScorer per executor, safely shared by many task threads. An executor is just a JVM with
@@ -78,6 +79,7 @@ class FastTextScorerConcurrencyTest extends AnyFunSuite {
       "東京 は 日本 の 首都",
       "" // empty text
     )
+    val textBytes: List[Array[Byte]] = texts.map(text => text.getBytes(UTF_8))
 
     /* ex)
         List(
@@ -87,7 +89,7 @@ class FastTextScorerConcurrencyTest extends AnyFunSuite {
             Some(0.7288814783096313)    // empty string: </s> alone still produces a score
         )
      */
-    val expected: List[Option[Double]] = texts.map(scorer.score) // single-thread baseline
+    val expected: List[Option[Double]] = textBytes.map(scorer.score) // single-thread baseline
 
     /* ex)
         List(
@@ -97,7 +99,7 @@ class FastTextScorerConcurrencyTest extends AnyFunSuite {
             List(Some(0.99...), Some(0.00087...), Some(0.5...), Some(0.72...))   // call 500
         )
      */
-    val results: List[List[Option[Double]]] = runConcurrently(500, () => texts.map(scorer.score))
+    val results: List[List[Option[Double]]] = runConcurrently(500, () => textBytes.map(scorer.score))
 
     results.foreach(r => assert(r == expected)) // exact ==, no tolerance
   }

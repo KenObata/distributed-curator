@@ -137,7 +137,11 @@ def compute_fasttext_quality_scores_jvm(
     )
     return df.withColumn(
         QUALITY_SCORE_COLUMN,
-        F.call_function(_JVM_QUALITY_UDF_NAME, F.col(text_column), F.lit(config.quality_artifact_dir)),
+        F.call_function(
+            _JVM_QUALITY_UDF_NAME,
+            F.col(text_column).cast("binary"),  # Spark already holds text_column in UTF bytes, this is relabling
+            F.lit(config.quality_artifact_dir),
+        ),
     )
 
 
