@@ -1,6 +1,7 @@
 package fasttext
 
 import org.scalatest.funsuite.AnyFunSuite
+import java.nio.charset.StandardCharsets.UTF_8
 
 /**
  * TextNormalizer's goal: convert paragraph into one line. TextNormalizer must match Python
@@ -61,6 +62,39 @@ class TextNormalizerTest extends AnyFunSuite {
   test("normalize twice == normalize once") {
     val s = "  a\r\nb\n\nc\u2028d  "
     assert(TextNormalizer.normalize(TextNormalizer.normalize(s)) == TextNormalizer.normalize(s))
+  }
+
+  /* =========================================================================
+     6. normalizeBytes (UTF-8 bytes in, bytes out) must match normalize (String)
+   ========================================================================= */
+  private val parityInputs: Seq[String] = Seq(
+    "a\nb",
+    "a\rb",
+    "a\r\nb",
+    "a\n\nb", // ASCII line breaks
+    "a\u2028b",
+    "a\u0085b",
+    "a\u001cb", // Unicode line breaks: 3-byte, 2-byte, 1-byte
+    "a\tb",
+    "a\u3000b", // whitespace kept in the middle
+    "   a b  \n",
+    "\u3000a\u3000", // strip, incl. 3-byte U+3000
+    "   \n  ",
+    "",
+    "\r\n", // results that become empty
+    "日本語\nテキスト",
+    "\uD83D\uDE00 a\r\n\uD83D\uDE00" // 3-byte and 4-byte (emoji) characters
+  )
+
+  test("normalizeBytes matches normalize, String version, on every input") {
+    parityInputs.foreach { text =>
+      val systemOutput: String   = new String(TextNormalizer.normalizeBytes(text.getBytes(UTF_8)), UTF_8)
+      val expectedOutput: String = TextNormalizer.normalize(text)
+
+      val inputCodePoints: String =
+        text.map(character => f"U+${character.toInt}%04X").mkString(" ") // mkString(" ") is same as " ".join(...)
+      assert(systemOutput == expectedOutput, s"input: $inputCodePoints")
+    }
   }
 
 }

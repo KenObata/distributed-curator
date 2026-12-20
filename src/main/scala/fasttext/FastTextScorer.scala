@@ -4,8 +4,6 @@ Goal of this file:
  - The inference core: wires the cpp_mirror collaborators together and selects one label's probability.
  */
 
-import java.nio.charset.StandardCharsets
-
 import FastTextModelLoader.Loaded
 import fasttext.cpp_mirror.{FastTextDictionary, FastTextModel, FastTextSoftmaxLoss}
 import org.eclipse.collections.impl.list.mutable.primitive.IntArrayList
@@ -30,7 +28,7 @@ import org.eclipse.collections.impl.list.mutable.primitive.IntArrayList
  * @param positiveLabel
  *   label to score, e.g. "__label__hq" (oh-eli5: "__label__hq" or "__label__cc").
  */
-final class FastTextScorer(model: Loaded, positiveLabel: String, normalizeFn: String => String = identity) {
+final class FastTextScorer(model: Loaded, positiveLabel: String, normalizeFn: Array[Byte] => Array[Byte] = identity) {
 
   private val config = model.config
 
@@ -60,15 +58,18 @@ final class FastTextScorer(model: Loaded, positiveLabel: String, normalizeFn: St
    * line — it rejects embedded '\n' and appends '\n' itself, which becomes the EOS token. This scorer therefore treats
    * all 7 separator bytes (including \n) as plain word boundaries and appends exactly one EOS at the end. That matches
    * an oracle that replaces newlines with spaces before predict(). If PR-5 preprocessed differently, mirror it here.
+   *
+   * Arg:
+   *   - text: Each call to score gets one document
    */
-  def score(text: String): Option[Double] = {
+  def score(text: Array[Byte]): Option[Double] = {
     // from Eclipse Collections. row IDs of fasttext input matrix.
     // ex) text = "not good"
     // tokens = ['not','good', '</s>','not good','good </s>']
     // -> ids = [id(not), id(good), id(</s>), 4368801, 5585756]
     //            vocab rows from vocab.txt
-    val normalizedText: String = normalizeFn(text)
-    val ids: IntArrayList      = dictionary.collectInputIds(normalizedText.getBytes(StandardCharsets.UTF_8))
+    val normalizedText: Array[Byte] = normalizeFn(text)
+    val ids: IntArrayList           = dictionary.collectInputIds(normalizedText)
     if (ids.isEmpty) return None
 
     /* forward returns:
@@ -111,6 +112,6 @@ object FastTextScorer {
    * know __label__hq, we can derive __label__cc as complement
    */
   def forQualityModel(artifactDir: String): FastTextScorer =
-    new FastTextScorer(FastTextModelLoader.load(artifactDir), "__label__hq", TextNormalizer.normalize)
+    new FastTextScorer(FastTextModelLoader.load(artifactDir), "__label__hq", TextNormalizer.normalizeBytes)
 
 }
