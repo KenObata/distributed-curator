@@ -60,6 +60,9 @@ final class FastTextScorer(model: Loaded, positiveLabel: String, normalizeFn: St
    * line — it rejects embedded '\n' and appends '\n' itself, which becomes the EOS token. This scorer therefore treats
    * all 7 separator bytes (including \n) as plain word boundaries and appends exactly one EOS at the end. That matches
    * an oracle that replaces newlines with spaces before predict(). If PR-5 preprocessed differently, mirror it here.
+   *
+   * Arg:
+   *   - text: Each call to score gets one document
    */
   def score(text: String): Option[Double] = {
     // from Eclipse Collections. row IDs of fasttext input matrix.
