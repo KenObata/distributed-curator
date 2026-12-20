@@ -148,12 +148,10 @@ object TextNormalizer {
           finalOutput(outputWriteIndex) = ' '
           outputWriteIndex += 1
         } else {
-          // Step2-3. copy non line break bytes to ourput.
+          // Step2-3. copy non line break bytes to output.
           // reminder that a char consists from more than 1 sequenceLength
-          for (offsetPos <- 0 until sequenceLength) {
-            finalOutput(outputWriteIndex) = documentUTF8Bytes(i + offsetPos)
-            outputWriteIndex += 1
-          }
+          System.arraycopy(documentUTF8Bytes, i, finalOutput, outputWriteIndex, sequenceLength)
+          outputWriteIndex += sequenceLength
         }
         i += sequenceLength // iterate char by char
       }
@@ -197,7 +195,7 @@ object TextNormalizer {
   private val InvalidSequenceLength: Int      = -1     // If the sequence length is −1, stop and use fallbackCodePoint
   private val ContinuationByteUsableBits: Int = 6      // we only read last 6 bits from ContinuationByte
 
-  // jvmByte has - 127 to 128 range, UTF8 requires 0 - 257
+  // jvmByte has - 128 to 127 range, UTF8 requires 0 - 255
   private[fasttext] def convertToUTF8IntRange(jvmByte: Byte): Int = java.lang.Byte.toUnsignedInt(jvmByte)
 
   /**

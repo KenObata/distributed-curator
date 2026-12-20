@@ -10,8 +10,14 @@ import org.apache.spark.sql.SparkSession
  *   - The scorer is loaded once per executor by FastTextScorerWrapper (mmap, off-heap).
  *   - Normalization (TextNormalizer) happens inside FastTextScorer, not in Python.
  *
- * Usage: F.call_function( _JVM_QUALITY_UDF_NAME, F.col(text_column).cast("binary"), # Spark already holds text_column
- * in UTF bytes, this is relabling F.lit(config.quality_artifact_dir), )
+ * Usage (PySpark):
+ * {{{
+ * F.call_function(
+ *     _JVM_QUALITY_UDF_NAME,
+ *     F.col(text_column).cast("binary"),  # bytes, not String
+ *     F.lit(config.quality_artifact_dir),
+ * )
+ * }}}
  */
 object FastTextQualityUDF {
 
