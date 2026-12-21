@@ -1,8 +1,11 @@
+from __future__ import annotations
+
 import glob
 import importlib.resources
 import logging
 import os
 
+from pyspark import SparkConf, SparkContext
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.types import StructType
 
@@ -13,19 +16,38 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(level
 logger = logging.getLogger(__name__)
 
 
+_ADD_OPENS = "--add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/sun.misc=ALL-UNNAMED"
+
+
+def _overridable_conf() -> SparkConf:
+    """Defaults that yield to spark-submit --conf and spark-defaults.conf."""
+    # Under spark-submit the JVM is already running, but PySpark has not connected to it yet, and until
+    # it does SparkConf() is empty and setIfMissing would always set. Under plain `python` there is no JVM:
+    # leave it that way, so these values are passed to the launch (driver JVM options only apply there).
+    if "PYSPARK_GATEWAY_PORT" in os.environ:
+        SparkContext._ensure_initialized()
+
+    return (
+        SparkConf()
+        .setIfMissing("spark.default.parallelism", "1000")
+        .setIfMissing("spark.driver.extraJavaOptions", _ADD_OPENS)
+        .setIfMissing("spark.executor.extraJavaOptions", _ADD_OPENS)
+    )
+
+
 def create_spark_session_partition_aware(app_name: str = "PartitionAwareDedup") -> SparkSession:
     """Create optimized Spark session for large-scale deduplication"""
 
     # JARs are now installed in PySpark's jars directory - no need to specify paths
 
-    # these are default config, so they can be overriden
+    # .config() values below win over spark-submit --conf; overridable defaults live in _overridable_conf()
     builder = (
-        SparkSession.builder.appName(app_name)
+        SparkSession.builder.config(conf=_overridable_conf())
+        .appName(app_name)
         .config("spark.sql.adaptive.enabled", "true")
         .config("spark.sql.adaptive.coalescePartitions.enabled", "true")
         .config("spark.sql.adaptive.skewJoin.enabled", "true")
         .config("spark.sql.shuffle.partitions", "1000")
-        .config("spark.default.parallelism", "1000")
         # .config("spark.memory.offHeap.enabled", "true")
         # .config("spark.memory.offHeap.size", "2g")
         .config("spark.serializer", "org.apache.spark.serializer.KryoSerializer")
@@ -48,14 +70,6 @@ def create_spark_session_partition_aware(app_name: str = "PartitionAwareDedup") 
         .config("spark.hadoop.fs.s3a.attempts.maximum", "3")
         .config("spark.hadoop.fs.s3a.retry.interval", "1000")
         .config("spark.sql.execution.arrow.pyspark.enabled", "true")
-        .config(
-            "spark.driver.extraJavaOptions",
-            "--add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/sun.misc=ALL-UNNAMED",
-        )
-        .config(
-            "spark.executor.extraJavaOptions",
-            "--add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/sun.misc=ALL-UNNAMED",
-        )
         .config("spark.jars", get_jar_path())
     )
 
@@ -69,28 +83,20 @@ def create_spark_session_partition_aware(app_name: str = "PartitionAwareDedup") 
 def create_spark_session_partition_aware_emr(app_name: str = "PartitionAwareDedup") -> SparkSession:
     """Create optimized Spark session for large-scale deduplication"""
 
-    # these are default config, so they can be overriden
+    # .config() values below win over spark-submit --conf; overridable defaults live in _overridable_conf()
     # do not set hadoop jar here because EMR already defines hadoop.
     spark = (
-        SparkSession.builder.appName(app_name)
+        SparkSession.builder.config(conf=_overridable_conf())
+        .appName(app_name)
         .config("spark.sql.adaptive.enabled", "true")
         .config("spark.sql.adaptive.coalescePartitions.enabled", "true")
         .config("spark.sql.adaptive.skewJoin.enabled", "true")
         .config("spark.sql.adaptive.advisoryPartitionSizeInBytes", "134217728")
-        .config("spark.default.parallelism", "1000")
         # .config("spark.memory.offHeap.enabled", "true")
         # .config("spark.memory.offHeap.size", "2g")
         .config("spark.serializer", "org.apache.spark.serializer.KryoSerializer")
         .config("spark.ui.enabled", "true")
         .config("spark.sql.execution.arrow.pyspark.enabled", "true")
-        .config(
-            "spark.driver.extraJavaOptions",
-            "--add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/sun.misc=ALL-UNNAMED",
-        )
-        .config(
-            "spark.executor.extraJavaOptions",
-            "--add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/sun.misc=ALL-UNNAMED",
-        )
         .config("spark.jars", get_jar_path())
         .getOrCreate()
     )
@@ -226,7 +232,7 @@ def upload_df_to_s3(df: DataFrame, s3_path: str, row_count: int) -> None:
         raise e
 
 
-def read_parquet_from_s3(s3_path: str, spark: SparkSession, schema: StructType = None) -> DataFrame:
+def read_parquet_from_s3(s3_path: str, spark: SparkSession, schema: StructType | None = None) -> DataFrame:
     """
     Read Parquet file/directory from S3
     Args:
@@ -262,7 +268,8 @@ def set_spark_context(spark, short_desc, long_desc=None):
 
 def get_checkpoint_dir(spark: SparkSession, name: str) -> str:
     """Return HDFS path on YARN, local path for pytest/dev."""
-    if spark.conf.get("spark.master").startswith("yarn"):
+    spark_master: str | None = spark.conf.get("spark.master")
+    if spark_master is not None and spark_master.startswith("yarn"):
         checkpoint_dir = f"hdfs:///tmp/{name}"
     else:
         checkpoint_dir = f"/tmp/{name}"
