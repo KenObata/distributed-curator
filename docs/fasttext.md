@@ -404,3 +404,35 @@ flowchart TB
 |---|---|---|
 | In vocab (most tokens) | 3 passes + 2 allocations | 2 passes (hash + one in-place compare), 0 allocations |
 | Out of vocab | 3 passes + 2 allocations | Usually 1 pass, 0 allocations |
+### 3. String round trip in `score` (PR #87)
+
+The JFR flame graph showed `String.getBytes` at ~11% of samples, directly under
+`FastTextScorer.score`. Spark already holds the text as UTF-8 bytes, but the UDF
+decoded it to a `String`, normalized the `String`, then encoded it back to bytes
+for the dictionary.
+
+| Before | After |
+|---|---|
+| `UTF8String` → `String` → `TextNormalizer.normalize` → `getBytes(UTF_8)` → `collectInputIds` | `col.cast("binary")` → `TextNormalizer.normalizeBytes` → `collectInputIds` |
+
+`normalizeBytes` reproduces Python's `" ".join(text.strip().splitlines())` on
+UTF-8 bytes directly. Normalize plus byte conversion went from ~12.8% to ~5.4% of
+samples. Output is identical (458,922 kept at 100 WET, before and after).
+
+### 4. Per-row path resolution in `qualityScorer` (PR #88)
+
+The next profile showed `FastTextScorerWrapper.qualityScorer` → `Paths.get` →
+`UnixPath.normalizeAndCheck` almost as wide as `score` itself: the model directory
+was parsed, made absolute and normalized for every row, and a `ScorerPerExecutor`
+holder was allocated per row before `compareAndSet`.
+
+Now the driver normalizes `quality_artifact_dir` once (and rejects relative
+paths), and the executor only compares that string; the holder is allocated only
+while the pointer is empty.
+
+### End-to-end effect
+
+PRs #87 and #88 each removed their hot spot from the profile, but the 100 WET
+fastText-only wall time stayed at ~104 s: scoring is only ~20% of task CPU, and at
+that scale the wall time is set by ~90 large row-group tasks. See
+[quality_benchmark.md](quality_benchmark.md#4-where-the-time-goes).
