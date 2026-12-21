@@ -42,6 +42,21 @@ Filters are written against these columns, so this is the list to look at before
 |---|---|---|
 | `q_ft_score` | double | probability the doc is high quality, 0–1; `NULL` when text is `NULL` |
 
+`quality_artifact_dir` must be an **absolute local path** that exists on every executor:
+
+```python
+from distributed_curator.quality.config import FastTextConfig
+
+ft_config = FastTextConfig(
+    quality_artifact_dir="/mnt/models/oh-eli5",   # absolute; output of fasttext_convert
+    lid_model_path="/mnt/models/lid.176.ftz",     # used by compute_language_scores
+)
+```
+
+A relative path such as `models/oh-eli5` raises `ValueError` when the scorer is called, because
+the driver and executors have different working directories. An `s3://` URI is rejected too:
+copy the model to local disk on every node first. See [fasttext.md](fasttext.md) for download and conversion.
+
 ### `compute_heuristic_scores` (Gopher-style rules)
 
 Groups are switched on/off by `HeuristicConfig` flags. The n-gram group needs

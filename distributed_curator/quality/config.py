@@ -352,6 +352,10 @@ class FastTextConfig:
     See docs/fasttext.md for download instructions, sizes, and licenses. Paths
     must resolve on every executor.
 
+    quality_artifact_dir must be an absolute local path, e.g. "/mnt/models/oh-eli5".
+    The driver and executors have different working directories, so
+    compute_fasttext_quality_scores_jvm raises ValueError on a relative path.
+
     config.quality_artifact_dir contains:
     - manifest.json
     - vocab.txt
