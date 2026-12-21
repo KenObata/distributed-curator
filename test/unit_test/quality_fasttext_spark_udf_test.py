@@ -7,7 +7,8 @@ the Python -> JVM wiring: Py4J registration, F.call_function, NULL handling.
 import json
 from pathlib import Path
 
-from pyspark.sql import SparkSession
+import pytest
+from pyspark.sql import Row, SparkSession
 
 from distributed_curator.quality.config import FastTextConfig
 from distributed_curator.quality.fasttext_scoring import compute_fasttext_quality_scores_jvm
@@ -52,3 +53,21 @@ def test_jvm_path_matches_golden_and_handles_null(spark: SparkSession) -> None:
         assert abs(result[i] - doc["expected"]["q_ft_score"]) <= Tolerance
 
     assert result[len(expected_results_sample)] is None
+
+
+def test_relative_artifact_dir_is_rejected(spark: SparkSession) -> None:
+    """Driver rejects a relative path: driver and executors resolve it from different working dirs."""
+    input_df = spark.createDataFrame([(0, "hello world")], "id INT, text STRING")
+    input_relative_path = "src/test/resources/fasttext/tiny_quality"
+    config: FastTextConfig = FastTextConfig(quality_artifact_dir=input_relative_path)
+    with pytest.raises(ValueError, match="absolute path"):
+        compute_fasttext_quality_scores_jvm(input_df, text_column="text", config=config)
+
+
+def test_artifact_dir_spelling_is_normalized_on_driver(spark: SparkSession) -> None:
+    """'<dir>/../tiny_quality/' normalizes to the same string as '<dir>', so the executor's one-model check passes."""
+    messy_artifact_dir: str = f"{TinyArtifactDir}/../tiny_quality/"
+    input_df = spark.createDataFrame([(0, "hello world")], "id INT, text STRING")
+    config: FastTextConfig = FastTextConfig(quality_artifact_dir=messy_artifact_dir)
+    result_row: Row = compute_fasttext_quality_scores_jvm(input_df, text_column="text", config=config).collect()[0]
+    assert result_row["q_ft_score"] is not None

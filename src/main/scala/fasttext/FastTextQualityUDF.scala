@@ -25,7 +25,12 @@ object FastTextQualityUDF {
 
   private val scoreFn: (Array[Byte], String) => Option[Double] = (text: Array[Byte], artifactDir: String) =>
     /*
-    return
+
+    Args:
+    - text: one document in UTF8
+    - artifactDir: absolute path
+
+    return:
     - score: Option[Double]:
       - SparkSQL converrts UDF result option[double] as NULL if return value is None.
       - so in the UDF, return can be Option[Double] and let Spark handle convert none -> NULL

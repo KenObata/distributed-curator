@@ -52,12 +52,6 @@ class FastTextScorerConcurrencyTest extends AnyFunSuite {
     for (scorer <- scorers) assert(scorer eq scorers(0), "more than one FastTextScorer was built")
   }
 
-  test("different spellings such as ./ or suffix of / of the same directory share one instance") {
-    val scorerA: FastTextScorer = FastTextScorerWrapper.qualityScorer(tinyDir)
-    val scorerB: FastTextScorer = FastTextScorerWrapper.qualityScorer("./" + tinyDir + "/")
-    assert(scorerA eq scorerB)
-  }
-
   test("a second path, different model dir is rejected") {
     FastTextScorerWrapper.qualityScorer(tinyDir) // make sure tinyDir is installed
     val exception = intercept[IllegalArgumentException] {

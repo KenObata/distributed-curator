@@ -35,6 +35,7 @@ Columns (see also the DCLM key aliases handled by the pool I/O layer):
 from __future__ import annotations
 
 import logging
+import os
 from typing import TYPE_CHECKING
 
 import pyspark.sql.functions as F
@@ -127,6 +128,11 @@ def compute_fasttext_quality_scores_jvm(
     # text_column must exist and q_ft_score must not already exist.
     _validate(df, text_column, [QUALITY_SCORE_COLUMN])
 
+    artifact_dir: str = os.path.normpath(config.quality_artifact_dir)  # remove ./ or ../
+    if not os.path.isabs(artifact_dir):
+        # because driver and executor has different working dir.
+        raise ValueError(f"config.quality_artifact_dir must be an absolute path, got '{config.quality_artifact_dir}'")
+
     spark: SparkSession = df.sparkSession
     # Idempotent: re-registering the same name just replaces the function.
     _jvm(spark).fasttext.FastTextQualityUDF.registerUdf(spark._jsparkSession)
@@ -140,7 +146,7 @@ def compute_fasttext_quality_scores_jvm(
         F.call_function(
             _JVM_QUALITY_UDF_NAME,
             F.col(text_column).cast("binary"),  # Spark already holds text_column in UTF bytes, this is relabling
-            F.lit(config.quality_artifact_dir),
+            F.lit(artifact_dir),
         ),
     )
 
