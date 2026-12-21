@@ -23,24 +23,29 @@ object FastTextScorerWrapper {
    */
   private val scorerPerExecutorPointer = new AtomicReference[ScorerPerExecutor]()
 
-  def qualityScorer(artifactDir: String): FastTextScorer = {
-    /*
+  def qualityScorer(absolutePathNormalized: String): FastTextScorer = {
+    /* This is called in the UDF for each row as follows:
+      val qualityScorer: FastTextScorer = FastTextScorerWrapper.qualityScorer(artifactDir)
     Args:
-        - artifactDir: relative path ex) `.src/test/resources/fasttext/tiny_quality`
+        - absolutePathNormalized: absolute path and normalized by removing prefix path like ./
+          ex) `/src/test/resources/fasttext/tiny_quality`
      */
-    val absolutePath: Path             = Paths.get(artifactDir).toAbsolutePath
-    val absolutePathNormalized: String = absolutePath.normalize.toString // normalize() removes ./ or ../
+    // Step1: check if it's first time for this executor.
+    var scorerPerExecutorInstance: ScorerPerExecutor = scorerPerExecutorPointer.get
+    if (scorerPerExecutorInstance == null) {
+      // Step2: insntaitate ScorerPerExecutor for the first thread per executor.
+      scorerPerExecutorPointer.compareAndSet(null, new ScorerPerExecutor(absolutePathNormalized))
 
-    // Every thread may build a ScorerPerExecutor (cheap); compareAndSet installs only the first.
-    // FastTextScorer itself is built once, inside the installed one's lazy val.
-    scorerPerExecutorPointer.compareAndSet(null, new ScorerPerExecutor(absolutePathNormalized))
-    val current: ScorerPerExecutor = scorerPerExecutorPointer.get
+      // Step3: assign pointer to the class instance to use lazy val scorerPerExecutor
+      scorerPerExecutorInstance = scorerPerExecutorPointer.get
+    }
+
     require(
-      current.artifactDir == absolutePathNormalized,
-      s"this executor already serves ${current.artifactDir}; refusing a second model dir $absolutePathNormalized"
+      scorerPerExecutorInstance.artifactDir == absolutePathNormalized,
+      s"this executor already serves ${scorerPerExecutorInstance.artifactDir}; refusing a second model dir $absolutePathNormalized"
     )
 
-    current.scorerPerExecutor
+    scorerPerExecutorInstance.scorerPerExecutor
   }
 
 }
