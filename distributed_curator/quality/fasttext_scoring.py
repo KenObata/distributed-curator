@@ -91,13 +91,28 @@ def normalize_text(content: str) -> str:
     return " ".join(trimed_leading_training_whitespace.splitlines())
 
 
-def score_language(model, content: str) -> tuple[str, float]:
-    """Top language label (prefix stripped) and its probability."""
-    labels, probs = model.predict(normalize_text(content))
-    label = labels[0]
+def score_language(model: fasttext.FastText._FastText, content: str) -> tuple[str, float]:
+    """
+    Top language label (prefix stripped) and its probability.
+
+    Note:
+    - Why not `model.predict(normalize_text(content))` ?
+      - fastText 0.9.3's predict() has a bug np.array(probs, copy=False)
+      - this fails on numpy 2. This should use np.asarray(probs)
+    """
+    on_unicode_error: str = "strict"
+    top_k: int = 1  # Return only the most likely language
+    min_probability: float = 0.0
+    fasttext_cpp_format: str = normalize_text(content) + "\n"  # mirror their + "\n"
+
+    predictions: list[tuple[float, str]] = model.f.predict(
+        fasttext_cpp_format, top_k, min_probability, on_unicode_error
+    )
+    probability, label = predictions[0]  # never empty: min_probability=0.0 always returns the top label
+
     if label.startswith(_LABEL_PREFIX):
         label = label[len(_LABEL_PREFIX) :]
-    return label, float(probs[0])
+    return label, probability
 
 
 def _validate(df: DataFrame, text_column: str, new_columns: list[str]) -> None:
@@ -188,7 +203,7 @@ def compute_language_scores(
                 rows.append(score_language(model, text))
             else:
                 rows.append((None, None))
-        return pd.DataFrame(rows, columns=[LID_LANG_COLUMN, LID_SCORE_COLUMN])
+        return pd.DataFrame(rows, columns=[LID_LANG_COLUMN, LID_SCORE_COLUMN])  # ty: ignore[invalid-argument-type]  # false positive: list[str] vs pandas SequenceNotStr
 
     logger.info(f"fastText language ID (oracle path) on text_column='{text_column}'")
     df = df.withColumn(_LID_STRUCT_COLUMN, lid_udf(F.col(text_column)))
