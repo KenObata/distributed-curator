@@ -8,10 +8,15 @@ writer, so the numbers measure scoring and filtering only, not writing.
 Three pipelines are measured:
 
 - **fastText only**: `compute_fasttext_quality_scores_jvm` → `q_ft_score > 0.2`
-- **Full**: heuristics (Cython `pandas_udf`) → `has_words >= 50` → fastText (JVM) → `q_ft_score > 0.2`
-- **Full + LID**: language ID (`lid.176.bin`, Python `pandas_udf`) → `english`
+- **Heuristics + fastText**: heuristics (Cython `pandas_udf`) → `has_words >= 50` → fastText (JVM) → `q_ft_score > 0.2`
+- **LID + heuristics + fastText**: language ID (`lid.176.bin`, Python `pandas_udf`) → `english`
   (`q_lid_lang = 'en' AND q_lid_score >= 0.65`) → heuristics → `has_words >= 50`
   → fastText (JVM) → `q_ft_score > 0.2`
+
+"Heuristics" here means the heuristics scorer, which computes all 21
+`q_heur_*` columns (word count, repetition, stop words, and others). Only one of
+them is used as a filter: `has_words` (`q_heur_word_count >= 50`). None of these
+pipelines is DCLM's full recipe.
 
 > **Correction.** The first two pipelines have no language filter. Their 15.8%
 > fastText pass rate (section 2) is mostly **non-English** documents: once LID
@@ -24,16 +29,16 @@ Three pipelines are measured:
 | Scale | Cluster | Pipeline | Docs | Time | Docs/sec | Docs/sec/core |
 |---|---|---|---|---|---|---|
 | 100 WET | 4× r6gd.2xlarge, 32 cores | fastText only | 2,926,920 | ~104 s | ~28,000 | ~874 |
-| 100 WET | 4× r6gd.2xlarge, 32 cores | Full | 2,926,920 | 179 s ¹ | ~16,350 | 510 |
+| 100 WET | 4× r6gd.2xlarge, 32 cores | Heuristics + fastText | 2,926,920 | 179 s ¹ | ~16,350 | 510 |
 | 1K WET | 2× r6gd.8xlarge, 64 cores | fastText only | 29,250,980 | 414 s | 70,652 | 1,104 |
-| 1K WET | 2× r6gd.8xlarge, 64 cores | Full | 29,250,980 | 591 s ² | 49,511 | 774 |
-| 1K WET | 2× r6gd.8xlarge, 64 cores | Full + LID | 29,250,980 | 768.75 s | 38,050 | 594.5 |
+| 1K WET | 2× r6gd.8xlarge, 64 cores | Heuristics + fastText | 29,250,980 | 591 s ² | 49,511 | 774 |
+| 1K WET | 2× r6gd.8xlarge, 64 cores | LID + heuristics + fastText | 29,250,980 | 768.75 s | 38,050 | 594.5 |
 
 ¹ Measured before the fastText optimizations in section 4 (PRs #85, #87, #88).
 ² Spark SQL query duration from the history server REST API (`/sql`); the
 script's own printout was lost with the client connection.
 
-LID adds 30% to the full pipeline's time (591 s → 768.75 s), even though it
+LID adds 30% to the heuristics + fastText pipeline's time (591 s → 768.75 s), even though it
 removes two thirds of the documents before the heuristics and fastText run.
 
 10× the data on 2× the cores took about 4× the time (fastText only: 104 s → 414 s).
@@ -41,7 +46,7 @@ Throughput per core went **up** at 1K, so the pipeline scales at least linearly.
 
 ## 2. Filter stats (funnel)
 
-From the Spark SQL `Filter` nodes ("number of output rows") of the 1K full run:
+From the Spark SQL `Filter` nodes ("number of output rows") of the 1K heuristics + fastText run:
 
 | Step | Rows out | Kept | 100 WET |
 |---|---|---|---|
@@ -54,7 +59,7 @@ The ratios match across a 10× scale change. fastText only (no heuristics filter
 keeps 15.7% at both scales (458,922 at 100 WET, 4,587,441 at 1K). As the
 correction above says, most of these documents are not English.
 
-1K full + LID run:
+1K LID + heuristics + fastText run:
 
 | Step | Kept (of previous step) |
 |---|---|
@@ -110,8 +115,8 @@ cores go to executors.
 | Run | JVM process | Python workers | Total | Container |
 |---|---|---|---|---|
 | 1K, fastText only | 10.9 GB | 0 (no Python worker) | 10.9 GB | 29 GiB |
-| 1K, full | 14.1 GB | 3.6 GB (4 workers) | 17.8 GB (~57%) | 29 GiB |
-| 1K, full + LID | 9.4 GB | 7.2 GB | 16.6 GB (~53%) | 29 GiB |
+| 1K, heuristics + fastText | 14.1 GB | 3.6 GB (4 workers) | 17.8 GB (~57%) | 29 GiB |
+| 1K, LID + heuristics + fastText | 9.4 GB | 7.2 GB | 16.6 GB (~53%) | 29 GiB |
 
 The heap is mostly unused: peak heap at 100 WET was 4.4 GB. The fastText model
 (~2.3 GB) is memory-mapped off-heap and counted in the JVM process memory, not the
@@ -145,7 +150,7 @@ optimizations of the scorer itself.
 
 ### 4.1 Language ID
 
-1K full + LID run, stage 1 (the scoring stage):
+1K LID + heuristics + fastText run, stage 1 (the scoring stage):
 
 | Metric | Value |
 |---|---|
