@@ -5,10 +5,19 @@ Results of `spark_quality_test.py` (in `distributed-curator-infra`) on EMR 7.12.
 `common_crawl_df_filtered` Parquet for each scale. Output goes to the `noop`
 writer, so the numbers measure scoring and filtering only, not writing.
 
-Two pipelines are measured:
+Three pipelines are measured:
 
 - **fastText only**: `compute_fasttext_quality_scores_jvm` → `q_ft_score > 0.2`
 - **Full**: heuristics (Cython `pandas_udf`) → `has_words >= 50` → fastText (JVM) → `q_ft_score > 0.2`
+- **Full + LID**: language ID (`lid.176.bin`, Python `pandas_udf`) → `english`
+  (`q_lid_lang = 'en' AND q_lid_score >= 0.65`) → heuristics → `has_words >= 50`
+  → fastText (JVM) → `q_ft_score > 0.2`
+
+> **Correction.** The first two pipelines have no language filter. Their 15.8%
+> fastText pass rate (section 2) is mostly **non-English** documents: once LID
+> keeps only English, 0.6% pass the same `0.2` threshold. `0.2` is also not
+> DCLM's threshold: DCLM keeps the top 10%, with reference threshold `0.018112`
+> (section 2.1). The time and throughput numbers are unaffected.
 
 ## 1. Summary
 
@@ -18,10 +27,14 @@ Two pipelines are measured:
 | 100 WET | 4× r6gd.2xlarge, 32 cores | Full | 2,926,920 | 179 s ¹ | ~16,350 | 510 |
 | 1K WET | 2× r6gd.8xlarge, 64 cores | fastText only | 29,250,980 | 414 s | 70,652 | 1,104 |
 | 1K WET | 2× r6gd.8xlarge, 64 cores | Full | 29,250,980 | 591 s ² | 49,511 | 774 |
+| 1K WET | 2× r6gd.8xlarge, 64 cores | Full + LID | 29,250,980 | 768.75 s | 38,050 | 594.5 |
 
 ¹ Measured before the fastText optimizations in section 4 (PRs #85, #87, #88).
 ² Spark SQL query duration from the history server REST API (`/sql`); the
 script's own printout was lost with the client connection.
+
+LID adds 30% to the full pipeline's time (591 s → 768.75 s), even though it
+removes two thirds of the documents before the heuristics and fastText run.
 
 10× the data on 2× the cores took about 4× the time (fastText only: 104 s → 414 s).
 Throughput per core went **up** at 1K, so the pipeline scales at least linearly.
@@ -38,7 +51,31 @@ From the Spark SQL `Filter` nodes ("number of output rows") of the 1K full run:
 | Overall | | 15.30% | |
 
 The ratios match across a 10× scale change. fastText only (no heuristics filter)
-keeps 15.7% at both scales (458,922 at 100 WET, 4,587,441 at 1K).
+keeps 15.7% at both scales (458,922 at 100 WET, 4,587,441 at 1K). As the
+correction above says, most of these documents are not English.
+
+1K full + LID run:
+
+| Step | Kept (of previous step) |
+|---|---|
+| `english` (LID `en`, score ≥ 0.65) | 33.6% |
+| `has_words >= 50` | 97.2% |
+| `q_ft_score > 0.2` | 0.6% (54,110 documents) |
+
+### 2.1 Threshold: `0.2` vs DCLM's `0.018112`
+
+On 1 WET file with the same steps and DCLM's threshold `0.018112`:
+
+| Step | Kept (of previous step) |
+|---|---|
+| `english` | 33.5% |
+| `has_words >= 50` | 97.5% |
+| `q_ft_score > 0.018112` | 2.1% (198 of 9,488) |
+
+DCLM keeps about 10% at this threshold. The gap is not the scorer (section 5
+shows exact parity); it is the input. This pipeline applies only one of DCLM's
+heuristic filters before fastText, and none of its URL filters or line-level
+cleanup, so pages that DCLM would drop earlier reach fastText here.
 
 ## 3. Cluster configuration
 
@@ -74,6 +111,7 @@ cores go to executors.
 |---|---|---|---|---|
 | 1K, fastText only | 10.9 GB | 0 (no Python worker) | 10.9 GB | 29 GiB |
 | 1K, full | 14.1 GB | 3.6 GB (4 workers) | 17.8 GB (~57%) | 29 GiB |
+| 1K, full + LID | 9.4 GB | 7.2 GB | 16.6 GB (~53%) | 29 GiB |
 
 The heap is mostly unused: peak heap at 100 WET was 4.4 GB. The fastText model
 (~2.3 GB) is memory-mapped off-heap and counted in the JVM process memory, not the
@@ -105,7 +143,53 @@ heap. Python worker memory comes from the heuristics `pandas_udf`; it grows with
 See [fasttext.md](fasttext.md#optimization) for the profiling-driven
 optimizations of the scorer itself.
 
-## 5. How to read these numbers from the Spark history server
+### 4.1 Language ID
+
+1K full + LID run, stage 1 (the scoring stage):
+
+| Metric | Value |
+|---|---|
+| Task run time, all tasks | 46,971 s |
+| JVM task CPU time | 6,963 s (14.8%) |
+| Run time per input document | 1.61 ms |
+| Tasks | 2,004 |
+
+JVM CPU time is low because it counts only the JVM task thread. The LID and
+heuristics `pandas_udf`s run in Python worker processes, whose CPU time is not
+included. About half of the 2,004 tasks read no data: `spark.default.parallelism`
+is 2000 in the cluster's `spark-defaults`, more than the number of Parquet row
+groups. Empty tasks finish in milliseconds, so the cost is negligible.
+
+A Python profile (`spark.python.profile=true`) of the LID UDF on 1 WET file:
+
+| Function | Self time | Share |
+|---|---|---|
+| `score_language` (fastText C++ `predict`) | 25.63 s | 97.5% |
+| `normalize_text` | 0.36 s | 1.4% |
+
+That is about 0.88 ms per document in the C++ `predict` call itself, so moving
+the Python wrapper to the JVM would save little. The LID step stays a Python
+`pandas_udf`.
+
+## 5. Parity with DCLM-Baseline
+
+DCLM-Baseline stores DCLM's own fastText score for every document
+(`fasttext_openhermes_reddit_eli5_vs_rw_v2_bigram_200k_train_prob`). We scored
+5,000 documents from one shard
+(`global-shard_01_of_10/local-shard_0_of_10/shard_00000000_processed.jsonl.zstd`)
+with `compute_fasttext_quality_scores_jvm` and compared:
+
+| Metric | Value |
+|---|---|
+| Mean absolute difference | 1.36 × 10⁻⁸ |
+| Max absolute difference | 4.60 × 10⁻⁸ |
+| Pass rate at `0.018112` | 100% |
+
+Differences of 10⁻⁸ are float32 rounding: the JVM scorer gives the same score as
+DCLM's pipeline on real web text. Every DCLM-Baseline document passes the
+threshold, as expected for a dataset that DCLM built with it.
+
+## 6. How to read these numbers from the Spark history server
 
 `executorCpuTime` is not shown in the Spark UI; it is in the REST API.
 
