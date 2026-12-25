@@ -2,6 +2,7 @@ from distributed_curator.quality.config import (
     GOPHER_STOP_WORDS,
     FastTextConfig,
     HeuristicConfig,
+    LineCleanupConfig,
 )
 from distributed_curator.quality.fasttext_scoring import (
     compute_fasttext_quality_scores_jvm,
@@ -24,10 +25,12 @@ __all__ = [
     "FilterStats",
     "FilterStep",
     "HeuristicConfig",
+    "LineCleanupConfig",
     "PipelineResult",
     "ScorerStep",
     "compute_fasttext_quality_scores_jvm",
     "compute_heuristic_scores",
     "compute_language_scores",
+    "compute_line_cleanup",
     "run_quality_pipeline",
 ]

@@ -374,3 +374,36 @@ class FastTextConfig:
 
     # TLDR: fast text emits quality score, and its top 10% is 0.018112
     DCLM_REFERENCE_THRESHOLD: ClassVar[float] = 0.018112
+
+
+@dataclass(frozen=True)
+class LineCleanupConfig:
+    """Parameters for DCLM's line-level cleanup (line_cleanup.py).
+
+    Defaults reproduce dclm_baseline_refinedweb.yaml (steps 18-26) at
+    mlfoundations/dclm@361714b. The cleanup removes lines from the text; the
+    document-level drop is a separate FilterStep on q_line_removed_word_frac,
+    with DCLM's threshold in DCLM_MAX_REMOVED_WORD_RATIO.
+    """
+
+    # uppercase_ratio_line_modifier: drop a line if uppercase chars / line length exceeds this.
+    max_uppercase_line_ratio: float = 0.5
+    # numeric_ratio_line_modifier: 1 - 1e-6, i.e. drop lines made only of digits.
+    max_numeric_line_ratio: float = 0.999999
+    # counter_line_modifier: drop lines like "3 likes" or "1.2K views".
+    remove_counter_lines: bool = True
+    # line_length_modifier: drop non-empty lines with fewer words than this.
+    min_line_words: int = 2
+    # substring_line_modifier: (substring, location) pairs, applied in order. Matched
+    # case-insensitively as a regex, unescaped, like DCLM. location: "any", "prefix", "suffix".
+    banned_substrings: tuple[tuple[str, str], ...] = (
+        ("items in cart", "any"),
+        ("Read more...", "suffix"),
+        ("Sign-in", "prefix"),
+    )
+    # substring_line_modifier max_length: only lines with at most this many words are edited.
+    substring_max_line_words: int = 10
+
+    # word_removal_ratio_filter: DCLM drops a document if cleanup removed more than this
+    # fraction of its words. Read-only, like FastTextConfig.DCLM_REFERENCE_THRESHOLD.
+    DCLM_MAX_REMOVED_WORD_RATIO: ClassVar[float] = 0.05

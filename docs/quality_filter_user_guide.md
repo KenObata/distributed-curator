@@ -75,6 +75,51 @@ Groups are switched on/off by `HeuristicConfig` flags. The n-gram group needs
 | `q_heur_top_ngram_char_frac_{2,3,4}` | double | chars in the most frequent n-gram (kernel only) |
 | `q_heur_dup_ngram_char_frac_{5..10}` | double | chars in duplicated n-grams (kernel only) |
 
+### `compute_line_cleanup` (DCLM line-level cleanup)
+
+Removes boilerplate **lines** from each document: menus, buttons and counters such as
+`HOME`, `Sign-in`, `3 likes`, `Read more...`. It is a port of DCLM-Baseline's line modifiers,
+with parity tested against DCLM's own code. Unlike the other scorers, it produces a new text
+column, and the document-level decision is a separate `FilterStep`.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `text_clean` | string | the text with boilerplate lines removed; `NULL` when text is `NULL` |
+| `q_line_removed_word_frac` | double | words removed / words before, 0–1; `1.0` when nothing is left; `NULL` when text is `NULL` |
+
+The input `text` column is kept unchanged. Rules, applied in this order:
+
+| Rule | Removes a line if… | `LineCleanupConfig` field |
+|---|---|---|
+| uppercase | uppercase characters / line length > 0.5 | `max_uppercase_line_ratio` |
+| numeric | the line is all digits | `max_numeric_line_ratio` |
+| counter | it looks like `3 likes` or `1.2K views` | `remove_counter_lines` |
+| line length | it has fewer than 2 words (empty lines are kept) | `min_line_words` |
+| substrings | lines of ≤ 10 words lose `items in cart`, a trailing `Read more...` and a leading `Sign-in`; a line with nothing else left is removed | `banned_substrings`, `substring_max_line_words` |
+
+The defaults reproduce DCLM. Pass a config to change them:
+
+```python
+from distributed_curator.quality import LineCleanupConfig, compute_line_cleanup
+
+cleanup_config = LineCleanupConfig(min_line_words=1)   # e.g. keep one-word lines
+ScorerStep("line_cleanup", partial(compute_line_cleanup, config=cleanup_config))
+```
+
+**How to use it in a pipeline:**
+
+1. **Order:** after the document-level heuristic filters, before fastText (as in DCLM).
+   The heuristics score the original text; fastText scores the cleaned text.
+2. **Drop documents that lost too much:** DCLM drops a document if the cleanup removed more
+   than 5% of its words:
+   `FilterStep("word_removal_ratio", f"q_line_removed_word_frac <= {LineCleanupConfig.DCLM_MAX_REMOVED_WORD_RATIO}")`
+3. **Score the cleaned text with fastText:** pass `text_column="text_clean"` to
+   `compute_fasttext_quality_scores_jvm`. Without it, fastText scores the original `text` and
+   the cleanup has no effect on the quality score.
+
+Needs the `fasttext` Python package on every executor (for its tokenizer, which DCLM uses to
+count words). No model file is needed.
+
 ## 2-2. Filter Step | Filter stats
 
 `collect_filter_stats=True` attaches `DataFrame.observe()` row counters before and after each
@@ -134,12 +179,16 @@ steps = [
     FilterStep("lang_en", "q_lid_lang = 'en' AND q_lid_score >= 0.65"),
     ScorerStep("heuristics", partial(compute_heuristic_scores, implementation="kernel")),
     FilterStep("gopher_len", "q_heur_word_count BETWEEN 50 AND 100000 AND q_heur_mean_word_len BETWEEN 3 AND 10"),
-    ScorerStep("fasttext", partial(compute_fasttext_quality_scores_jvm, config=ft_config)),
-    FilterStep("hq", "q_ft_score > 0.2"),
+    ScorerStep("line_cleanup", compute_line_cleanup),
+    FilterStep("word_removal_ratio", f"q_line_removed_word_frac <= {LineCleanupConfig.DCLM_MAX_REMOVED_WORD_RATIO}"),
+    ScorerStep("fasttext", partial(compute_fasttext_quality_scores_jvm, text_column="text_clean", config=ft_config)),
+    FilterStep("hq", f"q_ft_score > {FastTextConfig.DCLM_REFERENCE_THRESHOLD}"),
 ]
 ```
 
-Thresholds above are examples; tune them on your own data with filter stats.
+The line cleanup and the two DCLM constants follow DCLM-Baseline. `gopher_len` shows only two
+of DCLM's heuristic filters; the others are written the same way. Thresholds are starting
+points; tune them on your own data with filter stats.
 
 ### Percentile caveat
 
@@ -148,4 +197,3 @@ In the cascade, fastText only sees rows that passed the earlier filters, so the 
 `lang_en` and `gopher_len` is a different (higher) cutoff than the top 10% of the raw crawl.
 State the population whenever you quote a percentile, and compute it at the same point in
 the step list where the filter will run.
-
