@@ -95,7 +95,7 @@ The input `text` column is kept unchanged. Rules, applied in this order:
 | numeric | the line is all digits | `max_numeric_line_ratio` |
 | counter | it looks like `3 likes` or `1.2K views` | `remove_counter_lines` |
 | line length | it has fewer than 2 words (empty lines are kept) | `min_line_words` |
-| substrings | lines of ≤ 10 words lose `items in cart`, a trailing `Read more...` and a leading `Sign-in`; a line with nothing else left is removed | `banned_substrings`, `substring_max_line_words` |
+| substrings | lines of ≤ 10 words lose `items in cart`, a trailing `Read more...` and a leading `Sign-in`; a line with nothing else left is removed | `banned_phrases`, `substring_max_line_words` |
 
 The defaults reproduce DCLM. Pass a config to change them:
 
