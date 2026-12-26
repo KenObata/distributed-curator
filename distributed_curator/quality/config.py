@@ -14,6 +14,7 @@ can apply them in the separate filter step.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import ClassVar
 
 # Gopher stop words (Rae et al. 2021 / datatrove STOP_WORDS).
@@ -374,3 +375,65 @@ class FastTextConfig:
 
     # TLDR: fast text emits quality score, and its top 10% is 0.018112
     DCLM_REFERENCE_THRESHOLD: ClassVar[float] = 0.018112
+
+
+class PhraseLocation(str, Enum):
+    """
+    It means where are these phrase appear as target to remove from input doc.
+    """
+
+    ANY = "any"
+    SUFFIX = "suffix"
+    PREFIX = "prefix"
+
+
+@dataclass(frozen=True)
+class BannedPhrase:
+    """
+    One phrase we remove in a doc, and where in the line it must appear.
+    """
+
+    phrase: str
+    location: PhraseLocation = PhraseLocation.ANY
+
+    def __post_init__(self) -> None:
+        """This is for validation.
+        Check location is one of Enum.
+        """
+        if not isinstance(self.location, PhraseLocation):
+            raise TypeError(f"location must be a PhraseLocation (e.g. PhraseLocation.PREFIX), got {self.location!r}")
+
+
+@dataclass(frozen=True)
+class LineCleanupConfig:
+    """
+    Goal of LineCleanup is to remove a line, not a doc.
+    Dropping a doc is done by each filter step.
+
+    Defaults reproduce DCLM's dclm_baseline_refinedweb.yaml (steps 18-26) at
+    mlfoundations/dclm@361714b.
+    """
+
+    # Too many uppercase line: drop a line if uppercase chars / line length exceeds this.
+    max_uppercase_line_ratio: float = 0.5
+    # drop lines made only of digits.
+    max_numeric_line_ratio: float = 0.999999
+    # drop lines like "3 likes" or "1.2K views".
+    remove_counter_lines: bool = True
+    # drop non-empty lines with fewer words than this.
+    min_line_words: int = 2
+
+    # We will remove these phrases.
+    banned_phrases: tuple[BannedPhrase, ...] = (
+        BannedPhrase(phrase="items in cart", location=PhraseLocation.ANY),
+        BannedPhrase(phrase="Read more...", location=PhraseLocation.SUFFIX),
+        BannedPhrase(phrase="Sign-in", location=PhraseLocation.PREFIX),
+    )
+    # substring_line_modifier max_length: only lines with at most this many words are edited.
+    # ex) if a line containts more than 10 words, don't remove.
+    substring_max_line_words: int = 10
+
+    # ClassVar means Read only
+    # because users can simply define their own filter in their filter step.
+    # the main purpose of this const is for reference to mirror DCLM
+    DCLM_MAX_REMOVED_WORD_RATIO: ClassVar[float] = 0.05
