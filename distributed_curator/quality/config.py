@@ -14,6 +14,7 @@ can apply them in the separate filter step.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import ClassVar
 
 # Gopher stop words (Rae et al. 2021 / datatrove STOP_WORDS).
@@ -376,34 +377,63 @@ class FastTextConfig:
     DCLM_REFERENCE_THRESHOLD: ClassVar[float] = 0.018112
 
 
-@dataclass(frozen=True)
-class LineCleanupConfig:
-    """Parameters for DCLM's line-level cleanup (line_cleanup.py).
-
-    Defaults reproduce dclm_baseline_refinedweb.yaml (steps 18-26) at
-    mlfoundations/dclm@361714b. The cleanup removes lines from the text; the
-    document-level drop is a separate FilterStep on q_line_removed_word_frac,
-    with DCLM's threshold in DCLM_MAX_REMOVED_WORD_RATIO.
+class PhraseLocation(str, Enum):
+    """
+    It means where are these phrase appear as target to remove from input doc.
     """
 
-    # uppercase_ratio_line_modifier: drop a line if uppercase chars / line length exceeds this.
+    ANY = "any"
+    SUFFIX = "suffix"
+    PREFIX = "prefix"
+
+
+@dataclass(frozen=True)
+class BannedPhrase:
+    """
+    One phrase we remove in a doc, and where in the line it must appear.
+    """
+
+    phrase: str
+    location: PhraseLocation = PhraseLocation.ANY
+
+    def __post_init__(self) -> None:
+        """This is for validation.
+        Check location is one of Enum.
+        """
+        if not isinstance(self.location, PhraseLocation):
+            raise TypeError(f"location must be a PhraseLocation (e.g. PhraseLocation.PREFIX), got {self.location!r}")
+
+
+@dataclass(frozen=True)
+class LineCleanupConfig:
+    """
+    Goal of LineCleanup is to remove a line, not a doc.
+    Dropping a doc is done by each filter step.
+
+    Defaults reproduce DCLM's dclm_baseline_refinedweb.yaml (steps 18-26) at
+    mlfoundations/dclm@361714b.
+    """
+
+    # Too many uppercase line: drop a line if uppercase chars / line length exceeds this.
     max_uppercase_line_ratio: float = 0.5
-    # numeric_ratio_line_modifier: 1 - 1e-6, i.e. drop lines made only of digits.
+    # drop lines made only of digits.
     max_numeric_line_ratio: float = 0.999999
-    # counter_line_modifier: drop lines like "3 likes" or "1.2K views".
+    # drop lines like "3 likes" or "1.2K views".
     remove_counter_lines: bool = True
-    # line_length_modifier: drop non-empty lines with fewer words than this.
+    # drop non-empty lines with fewer words than this.
     min_line_words: int = 2
-    # substring_line_modifier: (substring, location) pairs, applied in order. Matched
-    # case-insensitively as a regex, unescaped, like DCLM. location: "any", "prefix", "suffix".
-    banned_substrings: tuple[tuple[str, str], ...] = (
-        ("items in cart", "any"),
-        ("Read more...", "suffix"),
-        ("Sign-in", "prefix"),
+
+    # We will remove these phrases.
+    banned_phrases: tuple[BannedPhrase, ...] = (
+        BannedPhrase(phrase="items in cart", location=PhraseLocation.ANY),
+        BannedPhrase(phrase="Read more...", location=PhraseLocation.SUFFIX),
+        BannedPhrase(phrase="Sign-in", location=PhraseLocation.PREFIX),
     )
     # substring_line_modifier max_length: only lines with at most this many words are edited.
+    # ex) if a line containts more than 10 words, don't remove.
     substring_max_line_words: int = 10
 
-    # word_removal_ratio_filter: DCLM drops a document if cleanup removed more than this
-    # fraction of its words. Read-only, like FastTextConfig.DCLM_REFERENCE_THRESHOLD.
+    # ClassVar means Read only
+    # because users can simply define their own filter in their filter step.
+    # the main purpose of this const is for reference to mirror DCLM
     DCLM_MAX_REMOVED_WORD_RATIO: ClassVar[float] = 0.05

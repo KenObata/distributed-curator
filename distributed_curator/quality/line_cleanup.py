@@ -27,7 +27,7 @@ import pandas as pd
 import pyspark.sql.functions as F
 from pyspark.sql import DataFrame
 
-from distributed_curator.quality.config import LineCleanupConfig
+from distributed_curator.quality.config import BannedPhrase, LineCleanupConfig, PhraseLocation
 
 TEXT_CLEAN_COLUMN: str = "text_clean"
 REMOVED_WORD_FRAC_COLUMN: str = "q_line_removed_word_frac"
@@ -36,23 +36,37 @@ _COUNTER_REGEX: re.Pattern = re.compile(
     r"^\W*\d(?:,|\.|\d)*(?:K|k|M|m|B|b)?\s+(?:likes|shares|comments|retweets|reposts"
     r"|quotes|bookmarks|upvotes|downvotes|downloads|views|followers)\W*$"
 )
-_SUBSTRING_LOCATIONS: frozenset[str] = frozenset({"any", "prefix", "suffix"})
 
 
 @functools.cache
-def _substring_patterns(banned_substrings: tuple[tuple[str, str], ...]) -> tuple[re.Pattern, ...]:
-    """Compile substring_line_modifier's patterns: lowercased, unescaped, case-insensitive (as DCLM)."""
+def _build_or_get_regrex_patterns(banned_phrases: tuple[BannedPhrase, ...]) -> tuple[re.Pattern, ...]:
+    """
+    Compile substring_line_modifier's patterns: lowercased, unescaped, case-insensitive (as DCLM).
+    Args:
+    - banned_phrases: tuple of dataclass BannedPhrase that we remove.
+      ex)
+      - items-in cart
+      - sign-in
+      - Read more ...
+
+    Return:
+    - tuple[Pattern]:
+        - we need because tuple because it's immutable and order is guaranteed.
+        - also we can use tuple as part of dict (=cache) key.
+
+    Decorator:
+    - cache: cache re object for each core, python process.
+      create re.compile once, and after that get cache.
+    """
     patterns: list[re.Pattern] = []
-    for substring, location in banned_substrings:
-        if location not in _SUBSTRING_LOCATIONS:
-            raise ValueError(f"location must be one of {sorted(_SUBSTRING_LOCATIONS)}, got {location!r}")
-        group: str = f"(?:{substring.lower()})"
-        if location == "prefix":
-            patterns.append(re.compile(rf"^{group}\s?", re.I))
-        elif location == "suffix":
-            patterns.append(re.compile(rf"\s?{group}$", re.I))
+    for banned_phrase in banned_phrases:
+        group: str = f"(?:{banned_phrase.phrase.lower()})"
+        if banned_phrase.location == PhraseLocation.PREFIX:
+            patterns.append(re.compile(rf"^{group}\s?", flags=re.IGNORECASE))
+        elif banned_phrase.location == PhraseLocation.SUFFIX:
+            patterns.append(re.compile(rf"\s?{group}$", flags=re.IGNORECASE))
         else:
-            patterns.append(re.compile(rf"\s?{group}", re.I))
+            patterns.append(re.compile(rf"\s?{group}", flags=re.IGNORECASE))
     return tuple(patterns)
 
 
@@ -68,16 +82,36 @@ def _dclm_word_count(text: str) -> int:
     return sum(1 for token in fasttext.FastText.tokenize(text) if token[0].isalnum())
 
 
-def _drop_lines_by_char_ratio(text: str, char_test: Callable[[str], bool], max_ratio: float) -> str:
-    """Drop non-empty lines whose share of characters passing ``char_test`` exceeds ``max_ratio``."""
-    kept_lines: list[str] = [
-        line for line in text.split("\n") if not line or sum(char_test(char) for char in line) / len(line) <= max_ratio
-    ]
+def _drop_lines_by_char_ratio(doc: str, char_test: Callable[[str], bool], max_ratio: float) -> str:
+    """
+    Drop non-empty lines whose share of characters passing ``char_test``
+    exceeds ``max_ratio``.
+
+    Args:
+    - doc: one document.
+    - char_test: Callable such as str.isupper, str.isdigit.
+    - max_ratio: max allowable ratio of upper/digit, depends on the callable logic.
+
+    Return:
+    - cleaned doc
+    """
+    kept_lines: list[str] = []
+    for line in doc.split("\n"):
+        bad_char_count: int = 0
+        for char in line:
+            if char_test(char):
+                bad_char_count += 1
+        # not line includes structure like "\n\n"
+        if not line or bad_char_count / len(line) <= max_ratio:
+            kept_lines.append(line)
+
     return "\n".join(kept_lines).strip()
 
 
-def _remove_substring(text: str, pattern: re.Pattern, max_line_words: int) -> str:
-    """substring_line_modifier with remove_substring_only=True."""
+def _remove_banned_phrase_in_short_lines(text: str, pattern: re.Pattern, max_line_words: int) -> str:
+    """
+    Remove lines that contain BannedPhrase and if a line is less than max_line_words words.
+    """
     kept_lines: list[str] = []
     for line in text.split("\n"):
         if len(line.split()) <= max_line_words:
@@ -89,21 +123,39 @@ def _remove_substring(text: str, pattern: re.Pattern, max_line_words: int) -> st
     return "\n".join(kept_lines).strip()
 
 
-def dclm_line_cleanup(text: str | None, config: LineCleanupConfig | None = None) -> tuple[str | None, float | None]:
-    """Cleaned text and the fraction of words removed (1.0 when nothing is left; None for null text)."""
+def dclm_line_cleanup(text: str | None, config: LineCleanupConfig) -> tuple[str | None, float | None]:
+    """
+    Cleaned text and the fraction of words removed
+     (1.0 when nothing is left; None for null text).
+
+    Return:
+    - cleaned text
+    - dropped word ratio
+    """
     if not isinstance(text, str):
         return None, None
-    config = config or LineCleanupConfig()
     words_before: int = _dclm_word_count(text)
+
+    # ---------------- start dropping lines ----------------------
+    # drop lines of too much upper cases
     cleaned: str = _drop_lines_by_char_ratio(text, str.isupper, config.max_uppercase_line_ratio)
+
+    # drop lines of too much numeric cases
     cleaned = _drop_lines_by_char_ratio(cleaned, str.isdigit, config.max_numeric_line_ratio)
-    if config.remove_counter_lines:
-        cleaned = "\n".join(line for line in cleaned.split("\n") if not _COUNTER_REGEX.search(line.lower())).strip()
-    cleaned = "\n".join(
-        line for line in cleaned.split("\n") if not line or len(line.split()) >= config.min_line_words
-    )  # DCLM does not strip after this step
-    for pattern in _substring_patterns(config.banned_substrings):
-        cleaned = _remove_substring(cleaned, pattern, config.substring_max_line_words)
+
+    # drop _COUNTER_REGEX and line less than min_line_words
+    kept_lines: list[str] = []
+    for line in cleaned.split("\n"):
+        is_counter_line: bool = config.remove_counter_lines and bool(_COUNTER_REGEX.search(line.lower()))
+        is_short_line: bool = bool(line) and len(line.split()) < config.min_line_words
+        if not is_counter_line and not is_short_line:
+            kept_lines.append(line)
+    cleaned = "\n".join(kept_lines).strip()
+
+    # Drop matched regrex if a line is under substring_max_line_words words
+    for pattern in _build_or_get_regrex_patterns(config.banned_phrases):
+        cleaned = _remove_banned_phrase_in_short_lines(cleaned, pattern, config.substring_max_line_words)
+
     if not cleaned or words_before == 0:
         return "", 1.0
     return cleaned, (words_before - _dclm_word_count(cleaned)) / words_before
@@ -113,14 +165,20 @@ def compute_line_cleanup(
     input_df: DataFrame, text_column: str = "text", config: LineCleanupConfig | None = None
 ) -> DataFrame:
     """ScorerStep fn: append text_clean and q_line_removed_word_frac. Drops no rows."""
-    config = config or LineCleanupConfig()
-    _substring_patterns(config.banned_substrings)  # fail fast on the driver for a bad location
+    if config is None:
+        config = LineCleanupConfig()
 
     @F.pandas_udf(f"{TEXT_CLEAN_COLUMN} STRING, {REMOVED_WORD_FRAC_COLUMN} DOUBLE")
-    def line_cleanup_udf(texts: pd.Series) -> pd.DataFrame:
+    def line_cleanup_udf(texts_batch: pd.Series) -> pd.DataFrame:
+        """
+        Args:
+        - texts_batch: one batch of docs up to spark.sql.execution.arrow.maxRecordsPerBatch
+        Return:
+        - StructType[STRING, DOUBLE]
+        """
         results: list[tuple[str | None, float | None]] = []
-        for text in texts:
-            results.append(dclm_line_cleanup(text, config))
+        for doc in texts_batch:
+            results.append(dclm_line_cleanup(text=doc, config=config))
         return pd.DataFrame(results, columns=[TEXT_CLEAN_COLUMN, REMOVED_WORD_FRAC_COLUMN])  # ty: ignore[invalid-argument-type]  # false positive
 
     cleanup_struct: str = "_q_line_cleanup"

@@ -20,10 +20,11 @@ import os
 import pytest
 from pyspark.sql import DataFrame, SparkSession
 
-from distributed_curator.quality import LineCleanupConfig
+from distributed_curator.quality.config import BannedPhrase, LineCleanupConfig, PhraseLocation
 from distributed_curator.quality.line_cleanup import compute_line_cleanup, dclm_line_cleanup
 
 FIXTURE_PATH: str = os.path.join(os.path.dirname(__file__), "fixtures", "line_cleanup_golden.json")
+DEFAULT_CONFIG: LineCleanupConfig = LineCleanupConfig()
 
 
 def load_golden() -> list[dict]:
@@ -34,7 +35,7 @@ def load_golden() -> list[dict]:
 def test_matches_dclm_on_golden_documents() -> None:
     mismatched_ids: list[str] = []
     for golden_doc in load_golden():
-        cleaned_text, removed_frac = dclm_line_cleanup(golden_doc["text"])
+        cleaned_text, removed_frac = dclm_line_cleanup(text=golden_doc["text"], config=DEFAULT_CONFIG)
         expected: dict = golden_doc["expected"]
         if cleaned_text != expected["text_clean"] or removed_frac != pytest.approx(
             expected["q_line_removed_word_frac"]
@@ -63,22 +64,26 @@ DCLM_RULE_CASES: list[tuple[str, str, str, float]] = [
     ids=[case[0] for case in DCLM_RULE_CASES],
 )
 def test_matches_dclm_per_rule(input_text: str, expected_text: str, expected_frac: float) -> None:
-    cleaned_text, removed_frac = dclm_line_cleanup(input_text)
+    cleaned_text, removed_frac = dclm_line_cleanup(text=input_text, config=DEFAULT_CONFIG)
     assert cleaned_text == expected_text
     assert removed_frac == pytest.approx(expected_frac)
 
 
 def test_document_emptied_by_cleanup_counts_as_fully_removed() -> None:
-    assert dclm_line_cleanup("Sign-in") == ("", 1.0)
+    cleaned_text, dropped_word_ratio = dclm_line_cleanup(text="Sign-in", config=DEFAULT_CONFIG)
+    assert cleaned_text == ""
+    assert dropped_word_ratio == 1.0
 
 
 def test_empty_input_counts_as_fully_removed() -> None:
-    assert dclm_line_cleanup("") == ("", 1.0)
+    cleaned_text, dropped_word_ratio = dclm_line_cleanup("", config=DEFAULT_CONFIG)
+    assert cleaned_text == ""
+    assert dropped_word_ratio == 1.0
 
 
 def test_null_text_gives_null_columns() -> None:
     """Like the heuristics kernel: null text gives null scores, which every FilterStep drops."""
-    assert dclm_line_cleanup(None) == (None, None)
+    assert dclm_line_cleanup(None, config=DEFAULT_CONFIG) == (None, None)
 
 
 def test_dclm_removed_word_ratio_constant() -> None:
@@ -96,14 +101,22 @@ def test_min_line_words_is_configurable() -> None:
 
 
 def test_custom_banned_substring() -> None:
-    config: LineCleanupConfig = LineCleanupConfig(banned_substrings=(("share this", "suffix"),))
+    """
+    Users can add additional banned substring.
+    This case checks if custom banned substring works.
+    """
+    input_phrase: BannedPhrase = BannedPhrase(phrase="share this", location=PhraseLocation.SUFFIX)
+    config: LineCleanupConfig = LineCleanupConfig(banned_phrases=(input_phrase,))
     assert dclm_line_cleanup("the cat sat on the mat Share this", config)[0] == "the cat sat on the mat"
 
 
-def test_invalid_substring_location_raises() -> None:
-    config: LineCleanupConfig = LineCleanupConfig(banned_substrings=(("share this", "middle"),))
-    with pytest.raises(ValueError, match="location"):
-        dclm_line_cleanup("the cat sat on the mat", config)
+def test_invalid_phrase_location_raises() -> None:
+    """
+    Users can add additional banned substring.
+    This case checks if custom banned substring fails if location does not match Enum.
+    """
+    with pytest.raises(TypeError, match="location"):
+        BannedPhrase(phrase="share this", location="middle")  # ty: ignore[invalid-argument-type]  # deliberate wrong type
 
 
 def test_scorer_adds_columns_and_keeps_every_row(spark: SparkSession) -> None:
