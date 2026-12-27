@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import functools
 import re
+from collections.abc import Iterator
+from itertools import repeat
 from typing import Callable
 
 import pandas as pd
@@ -79,7 +81,13 @@ def _dclm_word_count(text: str) -> int:
     """
     import fasttext  # pylint: disable=import-outside-toplevel
 
-    return sum(1 for token in fasttext.FastText.tokenize(text) if token[0].isalnum())
+    tokens: list[str] = fasttext.FastText.tokenize(text)
+    # translate this code into C-python:
+    # `sum(1 for token in fasttext.FastText.tokenize(text) if token[0].isalnum())`
+
+    # map(func, iter_a, iter_b)   # -> func(a0, b0), func(a1, b1), func(a2, b2), ...
+    first_chars: Iterator[str] = map(str.__getitem__, tokens, repeat(0))  # lazy
+    return sum(map(str.isalnum, first_chars))
 
 
 def _drop_lines_by_char_ratio(doc: str, char_test: Callable[[str], bool], max_ratio: float) -> str:
@@ -97,11 +105,7 @@ def _drop_lines_by_char_ratio(doc: str, char_test: Callable[[str], bool], max_ra
     """
     kept_lines: list[str] = []
     for line in doc.split("\n"):
-        bad_char_count: int = 0
-        for char in line:
-            if char_test(char):
-                bad_char_count += 1
-        # not line includes structure like "\n\n"
+        bad_char_count: int = sum(map(char_test, line))
         if not line or bad_char_count / len(line) <= max_ratio:
             kept_lines.append(line)
 
