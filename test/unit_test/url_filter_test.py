@@ -59,7 +59,6 @@ def dclm_verdicts(row: Row) -> dict[str, bool]:
     }
 
 
-@pytest.mark.skip
 def test_matches_dclm_on_golden_urls(spark: SparkSession, url_config: UrlFilterConfig) -> None:
     """
     From golden.json, compare result from DCLM and our module matches for each step of 4 URL steps.
@@ -78,7 +77,6 @@ def test_matches_dclm_on_golden_urls(spark: SparkSession, url_config: UrlFilterC
     assert not mismatches, f"{len(mismatches)} URLs differ from DCLM:\n" + "\n".join(mismatches[:10])
 
 
-@pytest.mark.skip
 def test_scorer_adds_columns_and_keeps_every_row(spark: SparkSession, url_config: UrlFilterConfig) -> None:
     """scoreer only appends a col, not rows."""
     urls: list[str | None] = [case["url"] for case in load_golden()["cases"]] + [None, ""]
@@ -92,7 +90,6 @@ def test_scorer_adds_columns_and_keeps_every_row(spark: SparkSession, url_config
     assert dclm_verdicts(null_row) == {"banned_domain": False, "strict": False, "hard": False, "soft": False}
 
 
-@pytest.mark.skip
 def test_duplicate_domain_entries_do_not_duplicate_documents(spark: SparkSession, tmp_path: Path) -> None:
     """Even if domain list contains dups, it won't duplicate input_df"""
     domains_path: str = str(tmp_path / "banned_domains.txt")
