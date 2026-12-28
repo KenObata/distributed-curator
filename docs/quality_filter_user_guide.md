@@ -117,8 +117,7 @@ ScorerStep("line_cleanup", partial(compute_line_cleanup, config=cleanup_config))
    `compute_fasttext_quality_scores_jvm`. Without it, fastText scores the original `text` and
    the cleanup has no effect on the quality score.
 
-Needs the `fasttext` Python package on every executor (for its tokenizer, which DCLM uses to
-count words). No model file is needed.
+No extra packages or model files are needed. No model file is needed.
 
 ## 2-2. Filter Step | Filter stats
 
