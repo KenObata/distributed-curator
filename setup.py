@@ -36,6 +36,14 @@ try:
                 ],
             ),
             Extension(
+                "distributed_curator.quality.kernel.line_cleanup_kernel",
+                sources=["distributed_curator/quality/kernel/line_cleanup_kernel.pyx"],
+                extra_compile_args=[
+                    "-O3",
+                    "-march=native",
+                ],
+            ),
+            Extension(
                 # Python import path:
                 # from distributed_curator.quality.kernel.heuristic_kernel import score_document
                 "distributed_curator.quality.kernel.heuristic_kernel",
