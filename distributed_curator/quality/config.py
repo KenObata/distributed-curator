@@ -450,7 +450,7 @@ class UrlFilterConfig:
 
     # DCLM's refinedweb_banned_domains_curated.txt (4,565,675 lines), one domain per line.
     # Download: https://huggingface.co/datasets/mlfoundations/refinedweb_banned_domains_curated
-    # Users use this way: `url_config = UrlFilterConfig(banned_domains_path={s3 path}})`
+    # Users use this way: `url_config = UrlFilterConfig(banned_domains_path={s3 path})`
     banned_domains_path: str
 
     # soft list uses num_banned_substrs=2: a URL is dropped only

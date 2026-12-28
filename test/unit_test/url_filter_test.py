@@ -78,7 +78,7 @@ def test_matches_dclm_on_golden_urls(spark: SparkSession, url_config: UrlFilterC
 
 
 def test_scorer_adds_columns_and_keeps_every_row(spark: SparkSession, url_config: UrlFilterConfig) -> None:
-    """scoreer only appends a col, not rows."""
+    """scorer only appends a col, not rows."""
     urls: list[str | None] = [case["url"] for case in load_golden()["cases"]] + [None, ""]
     input_df: DataFrame = spark.createDataFrame([(url, index) for index, url in enumerate(urls)], "url STRING, id INT")
 
