@@ -437,3 +437,26 @@ class LineCleanupConfig:
     # because users can simply define their own filter in their filter step.
     # the main purpose of this const is for reference to mirror DCLM
     DCLM_MAX_REMOVED_WORD_RATIO: ClassVar[float] = 0.05
+
+
+@dataclass(frozen=True)
+class UrlFilterConfig:
+    """
+    DCLM's four url_substring_filter steps (dclm_baseline_refinedweb.yaml steps 1-4,
+    mlfoundations/dclm@361714b). The scorer only adds columns; FilterSteps drop documents.
+
+    The three word lists ship with this package. The domain list does not: it is 118 MB.
+    """
+
+    # DCLM's refinedweb_banned_domains_curated.txt (4,565,675 lines), one domain per line.
+    # Download: https://huggingface.co/datasets/mlfoundations/refinedweb_banned_domains_curated
+    # Users use this way: `url_config = UrlFilterConfig(banned_domains_path={s3 path}})`
+    banned_domains_path: str
+
+    # soft list uses num_banned_substrs=2: a URL is dropped only
+    # when at least 2 distinct soft words match. Strict and hard use the default of 1.
+    # ClassVar means Read only
+    # because users can simply define their own filter in their filter step.
+    # the main purpose of this const is for reference to mirror DCLM
+    # Users use `FilterStep("url_soft_words", f"q_url_soft_word_count < {config.DCLM_MIN_SOFT_BANNED_WORDS}"),`
+    DCLM_MIN_SOFT_BANNED_WORDS: ClassVar[int] = 2
