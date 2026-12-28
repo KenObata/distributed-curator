@@ -21,9 +21,6 @@ from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Iterator
-from itertools import repeat
-from typing import Callable
 
 import pandas as pd
 import pyspark.sql.functions as F
@@ -72,65 +69,122 @@ def _build_or_get_regrex_patterns(banned_phrases: tuple[BannedPhrase, ...]) -> t
     return tuple(patterns)
 
 
+class _DocLines:
+    """
+    One document as a list of lines, with per-line counts kept aligned to the lines.
+
+    Counts come from the Cython kernel in one pass per line and are reused by every rule:
+    - upper_counts[i]: sum(map(str.isupper, lines[i]))
+    - digit_counts[i]: sum(map(str.isdigit, lines[i]))
+    - word_counts[i]: len(lines[i].split()), Used for a check: if a line contains more than word_counts words, don't remove.
+    """
+
+    def __init__(self, doc: str) -> None:
+        from distributed_curator.quality.kernel.line_cleanup_kernel import (
+            line_char_stats,  # pylint: disable=import-outside-toplevel
+        )
+
+        self.lines: list[str] = doc.split("\n")
+        self.upper_counts: list[int]  #  len(self.upper_counts) == len(self.lines)
+        self.digit_counts: list[int]
+        self.word_counts: list[int]
+        self.upper_counts, self.digit_counts, self.word_counts = line_char_stats(self.lines)
+
+    def keep(self, kept_indexes: list[int]) -> None:
+        """Keep only the lines at ``kept_indexes`` (in order), then strip like DCLM."""
+        self.lines = [self.lines[i] for i in kept_indexes]
+        self.upper_counts = [self.upper_counts[i] for i in kept_indexes]
+        self.digit_counts = [self.digit_counts[i] for i in kept_indexes]
+        self.word_counts = [self.word_counts[i] for i in kept_indexes]
+        self.strip_document_and_stats()
+
+    def _strip_bounds(self) -> tuple[int, int]:
+        """
+        Index range [first, last) left by DCLM's document ``.strip()``.
+
+        On a list of lines, ``"\\n".join(lines).strip()`` drops leading and trailing lines that
+        are only whitespace, then strips the start of the first kept line and the end of the
+        last one. Character counts never change, because whitespace is never uppercase, a
+        digit, or part of a word.
+        """
+        first_index: int = 0
+        while first_index < len(self.lines) and not self.lines[first_index].strip():
+            first_index += 1
+        last_index: int = len(self.lines)
+        while last_index > first_index and not self.lines[last_index - 1].strip():
+            last_index -= 1
+        return first_index, last_index
+
+    def strip_document_and_stats(self) -> None:
+        first_index, last_index = self._strip_bounds()
+        self.lines = self.lines[first_index:last_index]
+        self.upper_counts = self.upper_counts[first_index:last_index]
+        self.digit_counts = self.digit_counts[first_index:last_index]
+        self.word_counts = self.word_counts[first_index:last_index]
+        if self.lines:
+            self.lines[0] = self.lines[0].lstrip()
+            self.lines[-1] = self.lines[-1].rstrip()
+
+
 def _dclm_word_count(text: str) -> int:
     """
-    split_words(model='fasttext', ignore_punctuation=True): tokens starting with a letter or digit.
-    We do lazy import because this library does not have fasttext as dependency.
-    We don't include fasttext as dependency because it requires gcc,
-    and modukes like text dedupe and heauristic do not need it.
+    DCLM's split_words(model='fasttext', ignore_punctuation=True) count: tokens of the fastText
+    tokenizer that start with a letter or digit. Computed by the Cython kernel without calling
+    fastText, so this step no longer needs the fasttext package.
     """
-    import fasttext  # pylint: disable=import-outside-toplevel
+    from distributed_curator.quality.kernel.line_cleanup_kernel import (
+        fasttext_word_count,  # pylint: disable=import-outside-toplevel
+    )
 
-    tokens: list[str] = fasttext.FastText.tokenize(text)
-    # translate this code into C-python:
-    # `sum(1 for token in fasttext.FastText.tokenize(text) if token[0].isalnum())`
-
-    # map(func, iter_a, iter_b)   # -> func(a0, b0), func(a1, b1), func(a2, b2), ...
-    first_chars: Iterator[str] = map(str.__getitem__, tokens, repeat(0))  # lazy
-    return sum(map(str.isalnum, first_chars))
+    return fasttext_word_count(text)
 
 
-def _drop_lines_by_char_ratio(doc: str, char_test: Callable[[str], bool], max_ratio: float) -> str:
+def _drop_lines_by_char_ratio(doc: _DocLines, bad_char_counts: list[int], max_ratio: float) -> None:
     """
-    Drop non-empty lines whose share of characters passing ``char_test``
-    exceeds ``max_ratio``.
+    Drop non-empty lines whose share of "bad" characters (uppercase or digits) exceeds ``max_ratio``.
 
     Args:
-    - doc: one document.
-    - char_test: Callable such as str.isupper, str.isdigit.
-    - max_ratio: max allowable ratio of upper/digit, depends on the callable logic.
-
-    Return:
-    - cleaned doc
+    - doc: the document's lines and per-line counts; updated in place.
+    - bad_char_counts: doc.upper_counts or doc.digit_counts.
+    - max_ratio: max allowable ratio of upper/digit.
     """
-    kept_lines: list[str] = []
-    for line in doc.split("\n"):
-        bad_char_count: int = sum(map(char_test, line))
-        if not line or bad_char_count / len(line) <= max_ratio:
-            kept_lines.append(line)
-
-    return "\n".join(kept_lines).strip()
+    kept_indexes: list[int] = [
+        i for i, line in enumerate(doc.lines) if not line or bad_char_counts[i] / len(line) <= max_ratio
+    ]
+    doc.keep(kept_indexes)
 
 
-def _remove_banned_phrase_in_short_lines(text: str, pattern: re.Pattern, max_line_words: int) -> str:
+def _remove_banned_phrase_in_short_lines(doc: _DocLines, pattern: re.Pattern, max_line_words: int) -> None:
     """
-    Remove lines that contain BannedPhrase and if a line is less than max_line_words words.
+    In lines of at most ``max_line_words`` words, remove ``pattern``; drop a line left empty.
+    A line the pattern changed gets its word count recomputed; other counts are reused.
     """
-    kept_lines: list[str] = []
-    for line in text.split("\n"):
-        if len(line.split()) <= max_line_words:
+    from distributed_curator.quality.kernel.line_cleanup_kernel import (
+        line_word_count,  # pylint: disable=import-outside-toplevel
+    )
+
+    kept_indexes: list[int] = []
+    for i, line in enumerate(doc.lines):
+        if doc.word_counts[i] <= max_line_words:
             modified_line: str = pattern.sub("", line)
             if line and (not modified_line or modified_line.isspace()):
                 continue
-            line = modified_line
-        kept_lines.append(line)
-    return "\n".join(kept_lines).strip()
+            if modified_line != line:
+                # when a banned phrase is removed, the line's text changes, so its old word count is wrong.
+                # only the word count is read after this step, so the other counts are not refreshed
+                doc.lines[i] = modified_line
+                doc.word_counts[i] = line_word_count(modified_line)
+        kept_indexes.append(i)
+    doc.keep(kept_indexes)
 
 
 def dclm_line_cleanup(text: str | None, config: LineCleanupConfig) -> tuple[str | None, float | None]:
     """
     Cleaned text and the fraction of words removed
      (1.0 when nothing is left; None for null text).
+
+    The document is split into lines once and counted once per line (Cython kernel); every
+    rule then works on those lists, in DCLM's order and with DCLM's strip after each step.
 
     Return:
     - cleaned text
@@ -139,27 +193,29 @@ def dclm_line_cleanup(text: str | None, config: LineCleanupConfig) -> tuple[str 
     if not isinstance(text, str):
         return None, None
     words_before: int = _dclm_word_count(text)
+    doc: _DocLines = _DocLines(text)
 
     # ---------------- start dropping lines ----------------------
     # drop lines of too much upper cases
-    cleaned: str = _drop_lines_by_char_ratio(text, str.isupper, config.max_uppercase_line_ratio)
+    _drop_lines_by_char_ratio(doc, doc.upper_counts, config.max_uppercase_line_ratio)
 
     # drop lines of too much numeric cases
-    cleaned = _drop_lines_by_char_ratio(cleaned, str.isdigit, config.max_numeric_line_ratio)
+    _drop_lines_by_char_ratio(doc, doc.digit_counts, config.max_numeric_line_ratio)
 
-    # drop _COUNTER_REGEX and line less than min_line_words
-    kept_lines: list[str] = []
-    for line in cleaned.split("\n"):
+    # drop _COUNTER_REGEX lines and non-empty lines under min_line_words
+    kept_indexes: list[int] = []
+    for i, line in enumerate(doc.lines):
         is_counter_line: bool = config.remove_counter_lines and bool(_COUNTER_REGEX.search(line.lower()))
-        is_short_line: bool = bool(line) and len(line.split()) < config.min_line_words
+        is_short_line: bool = bool(line) and doc.word_counts[i] < config.min_line_words
         if not is_counter_line and not is_short_line:
-            kept_lines.append(line)
-    cleaned = "\n".join(kept_lines).strip()
+            kept_indexes.append(i)
+    doc.keep(kept_indexes)
 
-    # Drop matched regrex if a line is under substring_max_line_words words
+    # Drop matched regex if a line is under substring_max_line_words words
     for pattern in _build_or_get_regrex_patterns(config.banned_phrases):
-        cleaned = _remove_banned_phrase_in_short_lines(cleaned, pattern, config.substring_max_line_words)
+        _remove_banned_phrase_in_short_lines(doc, pattern, config.substring_max_line_words)
 
+    cleaned: str = "\n".join(doc.lines)
     if not cleaned or words_before == 0:
         return "", 1.0
     return cleaned, (words_before - _dclm_word_count(cleaned)) / words_before
