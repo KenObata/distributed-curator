@@ -34,7 +34,7 @@ def remove_urls(spark: SparkSession, texts: list[str | None]) -> list[str | None
     return [row[TEXT_NO_URL_COLUMN] for row in compute_url_removal(input_df).orderBy("id").collect()]
 
 
-def test_matches_dclm_on_golden_texts(spark: SparkSession) -> None:
+def test_dclm_parity_on_golden_texts(spark: SparkSession) -> None:
     """
     [Parity check] Every fixture text comes out as DCLM's output;
     an empty output is where DCLM drops the document.
