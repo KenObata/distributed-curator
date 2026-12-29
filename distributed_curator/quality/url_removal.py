@@ -21,7 +21,7 @@ Column added (the scorer drops no rows):
 In a pipeline, the ScorerStep is this function, and DCLM's drop is a FilterStep after it (it also
 drops NULL texts, which DCLM's pool doesn't have)::
 
-    ScorerStep("url_removal", compute_url_removal), # a new col url_removal.
+    ScorerStep("url_removal", compute_url_removal), # a new col text_no_url.
     FilterStep("url_removal_not_empty", "text_no_url <> ''"),
 
 Later steps read the cleaned text with ``text_column="text_no_url"``.
@@ -92,7 +92,7 @@ def _build_gate_pattern() -> str:
 
 def _build_url_pattern() -> str:
     """DCLM's url_regex: case-sensitive, with Python's \\s and \\b spelled out.
-    Note: we only build regrex pattern. This step does not remove.
+    Note: we only build regex pattern. This step does not remove.
     F.regexp_replace() does remove.
     ex) The docs live at example.com/guide for now.
     => The docs live at for now.
@@ -113,7 +113,7 @@ def compute_url_removal(input_df: DataFrame, text_column: str = "text") -> DataF
     """
     This is the user facing entry function. This function runs following function as Spark SQL.
     - _build_gate_pattern
-    - _build_url_pattern (result of gate determins run this remove stage or not)
+    - _build_url_pattern (result of gate determines run this remove stage or not)
     - _build_ipv4_pattern (not impacted by the result of gate)
     ScorerStep fn: append text_no_url. Drops no rows.
     """
