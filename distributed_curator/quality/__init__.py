@@ -5,6 +5,7 @@ from distributed_curator.quality.config import (
     HeuristicConfig,
     LineCleanupConfig,
     PhraseLocation,
+    UrlFilterConfig,
 )
 from distributed_curator.quality.fasttext_scoring import (
     compute_fasttext_quality_scores_jvm,
@@ -19,6 +20,7 @@ from distributed_curator.quality.pipeline import (
     ScorerStep,
     run_quality_pipeline,
 )
+from distributed_curator.quality.url_filter import compute_url_filter
 
 # this defines `from distributed_curateor.quality import *`
 __all__ = [
@@ -33,9 +35,11 @@ __all__ = [
     "PhraseLocation",
     "PipelineResult",
     "ScorerStep",
+    "UrlFilterConfig",
     "compute_fasttext_quality_scores_jvm",
     "compute_heuristic_scores",
     "compute_language_scores",
     "compute_line_cleanup",
+    "compute_url_filter",
     "run_quality_pipeline",
 ]

@@ -29,6 +29,51 @@ not at the final write.
 
 Filters are written against these columns, so this is the list to look at before writing a `FilterStep`.
 
+### `compute_url_filter` (DCLM URL filters)
+
+Scores each document by its **URL** against DCLM-Baseline's four ban lists (adult, spam and other
+blocklisted sites). It runs in Spark SQL only (no Python UDF) and reads only the `url` column,
+so it is the cheapest step: put it first, before LID. Parity is tested against DCLM's own
+`url_substring_filter`.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `q_url_banned_domain` | boolean | the URL's host is in the domain list |
+| `q_url_strict_word_count` | int | distinct strict-list words found anywhere in the URL, after removing `-` and `.` |
+| `q_url_hard_word_count` | int | distinct hard-list words found as whole words |
+| `q_url_soft_word_count` | int | distinct soft-list words found as whole words |
+
+A `NULL` URL scores as not banned (`false` and `0`s). All matching is case-insensitive.
+
+The three word lists ship with the package. The domain list (4.6M domains, 118 MB) does not:
+download it once and point the config at it (a local or S3 path; it is read as text):
+
+```bash
+curl -L -o refinedweb_banned_domains_curated.txt \
+  https://huggingface.co/datasets/mlfoundations/refinedweb_banned_domains_curated/resolve/main/refinedweb_banned_domains_curated.txt
+```
+
+```python
+from distributed_curator.quality import UrlFilterConfig, compute_url_filter
+
+url_config = UrlFilterConfig(banned_domains_path="s3://my-bucket/banlists/refinedweb_banned_domains_curated.txt")
+steps = [
+    ScorerStep("url_filter", partial(compute_url_filter, config=url_config)),
+    FilterStep("url_banned_domain", "NOT q_url_banned_domain"),
+    FilterStep("url_strict_words", "q_url_strict_word_count = 0"),
+    FilterStep("url_hard_words", "q_url_hard_word_count = 0"),
+    FilterStep("url_soft_words", f"q_url_soft_word_count < {UrlFilterConfig.DCLM_MIN_SOFT_BANNED_WORDS}"),
+    ...  # LID and the rest
+]
+```
+
+These four FilterSteps are DCLM's thresholds: one strict or hard word drops a URL, soft words
+need two different ones. Pass `url_column=` if your URL column has another name.
+
+**Memory:** the domain list is broadcast, so the driver builds it once (about 1 GB extra heap)
+and each executor holds one copy (a few hundred MB). Give the driver at least 8 GB
+(`--driver-memory 8g`); `spark.sql.autoBroadcastJoinThreshold` does not need changing.
+
 ### `compute_language_scores` (fastText LID, `lid.176`)
 
 | Column | Type | Meaning |
@@ -117,7 +162,7 @@ ScorerStep("line_cleanup", partial(compute_line_cleanup, config=cleanup_config))
    `compute_fasttext_quality_scores_jvm`. Without it, fastText scores the original `text` and
    the cleanup has no effect on the quality score.
 
-No extra packages or model files are needed. No model file is needed.
+No extra packages or model files are needed.
 
 ## 2-2. Filter Step | Filter stats
 
@@ -170,10 +215,18 @@ scored = run_quality_pipeline(df, steps).df
 ### 3-2. DCLM-style cascade: filter early
 
 Cheap filters first, so expensive scorers only see surviving rows
-(fastText below scores English rows only).
+(the URL filters read only the URL, so LID never sees blocklisted sites; fastText below scores English rows only).
 
 ```python
+from distributed_curator.quality import UrlFilterConfig, compute_url_filter
+
+url_config = UrlFilterConfig(banned_domains_path="s3://my-bucket/banlists/refinedweb_banned_domains_curated.txt")
 steps = [
+    ScorerStep("url_filter", partial(compute_url_filter, config=url_config)),
+    FilterStep("url_banned_domain", "NOT q_url_banned_domain"),
+    FilterStep("url_strict_words", "q_url_strict_word_count = 0"),
+    FilterStep("url_hard_words", "q_url_hard_word_count = 0"),
+    FilterStep("url_soft_words", f"q_url_soft_word_count < {UrlFilterConfig.DCLM_MIN_SOFT_BANNED_WORDS}"),
     ScorerStep("lid", partial(compute_language_scores, config=ft_config)),
     FilterStep("lang_en", "q_lid_lang = 'en' AND q_lid_score >= 0.65"),
     ScorerStep("heuristics", partial(compute_heuristic_scores, implementation="kernel")),
@@ -185,7 +238,7 @@ steps = [
 ]
 ```
 
-The line cleanup and the two DCLM constants follow DCLM-Baseline. `gopher_len` shows only two
+The URL filters, the line cleanup and the three DCLM constants follow DCLM-Baseline. `gopher_len` shows only two
 of DCLM's heuristic filters; the others are written the same way. Thresholds are starting
 points; tune them on your own data with filter stats.
 
