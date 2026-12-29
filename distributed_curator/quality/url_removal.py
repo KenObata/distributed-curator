@@ -109,7 +109,7 @@ def _build_ipv4_pattern() -> str:
     return f"{_LEADING_WHITESPACE}{_PYTHON_WORD_BOUNDARY}{_IPV4_BODY}"
 
 
-def compute_url_removal(input_df: DataFrame, text_column_name: str = "text") -> DataFrame:
+def compute_url_removal(input_df: DataFrame, text_column: str = "text") -> DataFrame:
     """
     This is the user facing entry function. This function runs following function as Spark SQL.
     - _build_gate_pattern
@@ -118,13 +118,13 @@ def compute_url_removal(input_df: DataFrame, text_column_name: str = "text") -> 
     ScorerStep fn: append text_no_url. Drops no rows.
     """
     # prepping ...
-    text_col: Column = F.col(text_column_name)
-    gate_condition: Column = text_col.rlike(_build_gate_pattern())  # Column[boolean]
+    text_col_obj: Column = F.col(text_column)
+    gate_condition: Column = text_col_obj.rlike(_build_gate_pattern())  # Column[boolean]
 
     # In SQL: `CASE WHEN text RLIKE '<gate>' THEN regexp_replace(text, '<url>', '') ELSE text END`
     after_urls: Column = F.when(
-        gate_condition, F.regexp_replace(string=text_col, pattern=_build_url_pattern(), replacement="")
-    ).otherwise(text_col)
+        gate_condition, F.regexp_replace(string=text_col_obj, pattern=_build_url_pattern(), replacement="")
+    ).otherwise(text_col_obj)
     return input_df.withColumn(
         TEXT_NO_URL_COLUMN, F.regexp_replace(string=after_urls, pattern=_build_ipv4_pattern(), replacement="")
     )

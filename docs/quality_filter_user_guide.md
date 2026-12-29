@@ -74,6 +74,31 @@ need two different ones. Pass `url_column=` if your URL column has another name.
 and each executor holds one copy (a few hundred MB). Give the driver at least 8 GB
 (`--driver-memory 8g`); `spark.sql.autoBroadcastJoinThreshold` does not need changing.
 
+### `compute_url_removal` (DCLM URL removal)
+
+Deletes URLs and IPv4 addresses (dotted-quad addresses such as `192.168.1.10`) from the **text**,
+as DCLM-Baseline does right after its URL filters. It runs in Spark SQL only (no Python UDF), and
+parity is tested against DCLM's own `url_removal_modifier`.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `text_no_url` | string | the text with URLs and IPv4 addresses removed; `NULL` when text is `NULL` |
+
+The input `text` column is kept unchanged. DCLM's behavior is reproduced exactly, including a quirk:
+URL removal only runs when the text **starts with** a TLD (top-level domain, such as `com` or `th`),
+because DCLM checks with `re.match`. So `The docs at example.com` loses the URL, but
+`Hello, the docs at example.com` keeps it. IPv4 addresses are always removed. Matching is case-sensitive
+(`EXAMPLE.COM` is kept), and up to 10 whitespace characters before each URL are removed with it.
+
+**How to use it in a pipeline:**
+
+1. **Order:** after the URL filters, before LID (as in DCLM).
+2. **Drop documents left empty**, as DCLM does: `FilterStep("url_removal_not_empty", "text_no_url <> ''")`.
+3. **Score the cleaned text downstream:** pass `text_column="text_no_url"` to `compute_language_scores`,
+   `compute_heuristic_scores` and `compute_line_cleanup`.
+
+No extra packages or model files are needed: the IANA TLD list ships with the package.
+
 ### `compute_language_scores` (fastText LID, `lid.176`)
 
 | Column | Type | Meaning |
