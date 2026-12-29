@@ -21,6 +21,7 @@ from distributed_curator.quality.pipeline import (
     run_quality_pipeline,
 )
 from distributed_curator.quality.url_filter import compute_url_filter
+from distributed_curator.quality.url_removal import compute_url_removal
 
 # this defines `from distributed_curateor.quality import *`
 __all__ = [
@@ -41,5 +42,6 @@ __all__ = [
     "compute_language_scores",
     "compute_line_cleanup",
     "compute_url_filter",
+    "compute_url_removal",
     "run_quality_pipeline",
 ]
