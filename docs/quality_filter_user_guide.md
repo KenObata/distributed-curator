@@ -99,6 +99,59 @@ because DCLM checks with `re.match`. So `The docs at example.com` loses the URL,
 
 No extra packages or model files are needed: the IANA TLD list ships with the package.
 
+#### Why the URL step runs as a Scala UDF
+
+Spark's built-in regex for URL removal is being replaced by a Scala UDF (user-defined function).
+This note explains why.
+
+DCLM's URL regex has this shape, with 1,591 TLDs (top-level domains):
+
+```
+\s{0,10}(scheme)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.(TLD)\b(path)
+```
+
+We measured the cost on DCLM-Pool `validation` (370,754 documents reach this step, 32 executor cores,
+input cached). With the TLDs as a flat list, URL removal cost 5.8 core-ms per document. With the TLDs
+as a trie, it costs 2.5 core-ms per document. The pipeline takes 79.74 s with URL removal and 50.59 s
+without it, so the step is still about 37% of the whole pipeline. The trie only made the part **after**
+the dot cheap. The part before the dot is what remains.
+
+| Option | Where it runs | Main cost |
+|---|---|---|
+| Spark's built-in regex | JVM (Java Virtual Machine) | re-reads up to 256 characters from every position |
+| Python UDF (pandas UDF with Arrow) | Python worker | copies every text to Python and back, plus a slow character loop |
+| **Scala UDF (chosen)** | JVM | one cheap comparison per character |
+
+**Spark's built-in regex.** `regexp_replace` needs no Python, but a regex must try a match from every start
+position. At each character, `{1,256}` reads up to 256 characters ahead, backs off looking for a dot, and
+fails. The next position reads almost the same characters again. Java's regex engine is a backtracking
+engine and keeps no memory between positions. The one required character, the dot, is in the middle of the
+pattern, so the engine can't jump to it.
+
+**Python UDF.** This would run our own scan in Python. It has two costs:
+
+- **Transfer:** every text goes from the JVM through Arrow to Python, and the cleaned text comes back. This
+  step runs before LID (language identification), so that is 100% of the documents that reach it.
+- **A slow loop:** on every step, the interpreter reads and dispatches each bytecode instruction, checks types
+  at run time (what `+` means for these objects), and repeats bounds and safety checks. Values are also boxed
+  as Python objects with reference counting: a new 1-character string per letter, and new int objects.
+
+Cython would fix the slow loop but not the transfer.
+
+**Scala UDF.** It runs inside the executor JVM, so there is no transfer, and JIT (just-in-time) compilation
+turns the loop into machine code. It still looks at the text character by character, but only to find dots.
+Only at a dot does it check the TLD trie, then walk left (at most 256 URL characters, the optional scheme, and
+at most 10 whitespace characters) and right (the path). So it never re-reads up to 256 characters from every
+position. The gain comes from this algorithm, which a regex cannot express. The JVM is where it can run
+without paying for the Python transfer.
+
+**Correctness.** The output must equal DCLM's exactly. The Scala UDF will be checked by the golden fixture, a fuzz
+comparison against DCLM's code, the retrie pattern test, and a test that the scan equals the original Spark
+regex on generated texts. The regex is kept only as a private reference in the tests, not as an option.
+
+Faster non-backtracking regex engines exist (Google's RE2, Rust's regex), but Spark's built-in functions use
+Java's regex, so they aren't an option here.
+
 ### `compute_language_scores` (fastText LID, `lid.176`)
 
 | Column | Type | Meaning |
