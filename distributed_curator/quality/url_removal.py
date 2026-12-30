@@ -71,11 +71,16 @@ def _load_tlds() -> list[str]:
 
 def _tld_alternation() -> str:
     """
-    All TLDs as one Java alternation, longest first.
+    All TLDs as one Java alternation, longest first because if short domain match first,
+    linger domain will be skipped.
 
     DCLM passes re.escape(tld) to retrie, which escapes again, so each entry matches the text of
     re.escape(tld) literally. retrie's trie prefers the longest entry at a position and backtracks to
     shorter ones; a longest-first alternation matches the same text.
+
+    ex)
+    input from iana_tlds.txt: com, co, coop, org, com
+    output: (?:coop|com|org|co)
     """
     literals: list[str] = sorted({re.escape(tld) for tld in _load_tlds()}, key=lambda literal: (-len(literal), literal))
     return "(?:" + "|".join(_escape_java_regex(literal) for literal in literals) + ")"
