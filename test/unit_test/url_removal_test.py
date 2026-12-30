@@ -12,11 +12,17 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
 import pytest
 from pyspark.sql import DataFrame, SparkSession
 
-from distributed_curator.quality.url_removal import TEXT_NO_URL_COLUMN, compute_url_removal
+from distributed_curator.quality.url_removal import (
+    TEXT_NO_URL_COLUMN,
+    _build_tld_alternation,
+    _load_tlds,
+    compute_url_removal,
+)
 
 FIXTURE_PATH: str = os.path.join(os.path.dirname(__file__), "fixtures", "url_removal_golden.json")
 
@@ -81,3 +87,12 @@ def test_scorer_adds_one_column_and_keeps_every_row(spark: SparkSession) -> None
 )
 def test_dclm_quirks(spark: SparkSession, text: str, expected: str) -> None:
     assert remove_urls(spark, [text]) == [expected]
+
+
+def test_tld_trie_is_exactly_dclm_pattern() -> None:
+    """The implemented trie builder emits the same regex as DCLM's retrie for the real TLD list."""
+    trie_module = pytest.importorskip("retrie.trie")
+    tld_literals: list[str] = sorted({re.escape(tld) for tld in _load_tlds()})
+    expected_output: str = "(?:" + trie_module.Trie(*tld_literals).pattern() + ")"
+
+    assert _build_tld_alternation() == expected_output
