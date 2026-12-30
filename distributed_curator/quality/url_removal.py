@@ -57,7 +57,8 @@ _URL_PREFIX: str = r"(?:((https?|ftp)://))?[-a-zA-Z0-9@:%._\+~#=]{1,256}\."
 _URL_SUFFIX: str = r"([-a-zA-Z0-9()@:%_\+.~#?&//=]*)"
 # DCLM's ipv4_regex.
 _IPV4_BODY: str = r"((https?|ftp)://)?(?:[0-2]?[0-9]{1,2}\.){3}[0-2]?[0-9]{1,2}[-a-zA-Z0-9()@:%_\+.~#?&//=]*"
-# The gate is compiled by retrie with re.IGNORECASE | re.UNICODE; the URL and IPv4 regexes have no flags.
+
+# i=re.IGNORECASE | u=re.UNICODE; the URL and IPv4 regexes have no flags.
 _GATE_FLAGS: str = "(?iu)"
 
 
@@ -69,7 +70,7 @@ def _load_tlds() -> list[str]:
     return text.splitlines()
 
 
-def _tld_alternation() -> str:
+def _build_tld_alternation() -> str:
     """
     All TLDs as one Java alternation, longest first because if short domain match first,
     linger domain will be skipped.
@@ -82,17 +83,18 @@ def _tld_alternation() -> str:
     input from iana_tlds.txt: com, co, coop, org, com
     output: (?:coop|com|org|co)
     """
-    literals: list[str] = sorted({re.escape(tld) for tld in _load_tlds()}, key=lambda literal: (-len(literal), literal))
+    literals: list[str] = sorted({re.escape(tld) for tld in _load_tlds()})
     return "(?:" + "|".join(_escape_java_regex(literal) for literal in literals) + ")"
 
 
 def _build_gate_pattern() -> str:
     """tlds_regex.match(text): the text starts with a TLD, case-insensitively.
     Note: gate does not remove, it only tells if we proceed to next URL remove stage.
-    ex) The docs live at example.com/guide for now.
-    => True: match Th is a TLD.
+    ex) "The docs live at example.com/guide for now."
+    => True: the text starts with "Th", and "th" is a TLD
+    (any TLD that the text starts with counts, of any length)
     """
-    return f"{_GATE_FLAGS}^{_tld_alternation()}"
+    return f"{_GATE_FLAGS}^{_build_tld_alternation()}"
 
 
 def _build_url_pattern() -> str:
@@ -102,7 +104,7 @@ def _build_url_pattern() -> str:
     ex) The docs live at example.com/guide for now.
     => The docs live at for now.
     """
-    return f"{_LEADING_WHITESPACE}{_URL_PREFIX}({_tld_alternation()}){_PYTHON_WORD_BOUNDARY}{_URL_SUFFIX}"
+    return f"{_LEADING_WHITESPACE}{_URL_PREFIX}({_build_tld_alternation()}){_PYTHON_WORD_BOUNDARY}{_URL_SUFFIX}"
 
 
 def _build_ipv4_pattern() -> str:
