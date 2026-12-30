@@ -77,8 +77,13 @@ def _load_tlds() -> list[str]:
 
 def _trie_to_java_regex(node: _TrieNode) -> str | None:
     """
-    The trie as one Java regex: a port of retrie's Trie._pattern, emitting Java escapes.
-    ...
+    Goal of this function is to return java regex str from TrieNode.
+    This is helper for _build_tld_alternation().
+    Children are tried in sorted order; children with no deeper branch merge into a character class;
+    a word that ends here makes the rest optional, and the optional part is greedy, so the longest
+    word wins and shorter ones are tried on backtracking, exactly as DCLM's retrie regex does.
+    None for a node with nothing below it.
+
     ex) {"c": {"o": {"": {}, "m": {"": {}}, "o": {"p": {"": {}}}}}} -> "co(?:(?:m|op))?"
     """
     if not node or (len(node) == 1 and _TRIE_WORD_END in node):
@@ -119,12 +124,11 @@ def _build_trie(words: list[str]) -> _TrieNode:
 
 def _build_tld_alternation() -> str:
     """
-    All TLDs as one Java alternation, longest first because if short domain match first,
-    linger domain will be skipped.
-
+    Goal of this function is to return a regex string from the TLD (top-level domain) pool.
+    We mirror DCLM by using a trie data structure, the same shape that DCLM's retrie builds.
     DCLM passes re.escape(tld) to retrie, which escapes again, so each entry matches the text of
-    re.escape(tld) literally. retrie's trie prefers the longest entry at a position and backtracks to
-    shorter ones; a longest-first alternation matches the same text.
+    re.escape(tld) literally. The trie prefers the longest entry at a position and backtracks to
+    shorter ones, exactly as retrie's regex does.
 
     ex)
     input from iana_tlds.txt: com, co, coop, org, com
@@ -132,7 +136,6 @@ def _build_tld_alternation() -> str:
     """
     literals: list[str] = sorted({re.escape(tld) for tld in _load_tlds()})
     node: _TrieNode = _build_trie(literals)
-    # return "(?:" + "|".join(_escape_java_regex(literal) for literal in literals) + ")"
     return "(?:" + (_trie_to_java_regex(node=node) or "") + ")"
 
 
