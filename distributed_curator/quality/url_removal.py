@@ -61,6 +61,11 @@ _IPV4_BODY: str = r"((https?|ftp)://)?(?:[0-2]?[0-9]{1,2}\.){3}[0-2]?[0-9]{1,2}[
 # i=re.IGNORECASE | u=re.UNICODE; the URL and IPv4 regexes have no flags.
 _GATE_FLAGS: str = "(?iu)"
 
+# One trie node: each next character maps to its child node. _TRIE_WORD_END marks that a word ends here.
+_TrieNode = dict[str, "_TrieNode"]
+# Key that marks the end of a word in a trie node; no character is the empty string, so it can't clash.
+_TRIE_WORD_END: str = ""
+
 
 def _load_tlds() -> list[str]:
     """DCLM's TLD list, one per line, read like DCLM: file.read().splitlines()."""
@@ -68,6 +73,48 @@ def _load_tlds() -> list[str]:
         resources.files("distributed_curator.quality").joinpath("banlists").joinpath(_TLDS_FILE).read_text("utf-8")
     )
     return text.splitlines()
+
+
+def _trie_to_java_regex(node: _TrieNode) -> str | None:
+    """
+    The trie as one Java regex: a port of retrie's Trie._pattern, emitting Java escapes.
+    ...
+    ex) {"c": {"o": {"": {}, "m": {"": {}}, "o": {"p": {"": {}}}}}} -> "co(?:(?:m|op))?"
+    """
+    if not node or (len(node) == 1 and _TRIE_WORD_END in node):
+        return None
+    deeper_branches: list[str] = []
+    single_chars: list[str] = []
+    for char in sorted(node):
+        if char == _TRIE_WORD_END:
+            continue
+        child_regex: str | None = _trie_to_java_regex(node[char])
+        if child_regex is None:
+            single_chars.append(_escape_java_regex(char))
+        else:
+            deeper_branches.append(_escape_java_regex(char) + child_regex)
+    branches: list[str] = list(deeper_branches)
+    if single_chars:
+        branches.append(single_chars[0] if len(single_chars) == 1 else "[" + "".join(single_chars) + "]")
+    regex: str = branches[0] if len(branches) == 1 else "(?:" + "|".join(sorted(branches)) + ")"
+    if _TRIE_WORD_END in node:
+        regex = regex + "?" if not deeper_branches else "(?:" + regex + ")?"
+    return regex
+
+
+def _build_trie(words: list[str]) -> _TrieNode:
+    """
+    A character trie of the words.
+
+    ex) ["co", "com", "coop"] -> {"c": {"o": {"": {}, "m": {"": {}}, "o": {"p": {"": {}}}}}}
+    """
+    root: _TrieNode = {}
+    for word in words:
+        node: _TrieNode = root
+        for char in word:
+            node = node.setdefault(char, {})
+        node[_TRIE_WORD_END] = {}
+    return root
 
 
 def _build_tld_alternation() -> str:
@@ -84,7 +131,9 @@ def _build_tld_alternation() -> str:
     output: (?:coop|com|org|co)
     """
     literals: list[str] = sorted({re.escape(tld) for tld in _load_tlds()})
-    return "(?:" + "|".join(_escape_java_regex(literal) for literal in literals) + ")"
+    node: _TrieNode = _build_trie(literals)
+    # return "(?:" + "|".join(_escape_java_regex(literal) for literal in literals) + ")"
+    return "(?:" + (_trie_to_java_regex(node=node) or "") + ")"
 
 
 def _build_gate_pattern() -> str:
