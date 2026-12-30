@@ -82,7 +82,9 @@ def _load_banned_words(file_name: str) -> list[str]:
 
 
 def _escape_java_regex(word: str) -> str:
-    """Escape ASCII punctuation for java.util.regex; other characters are literal there."""
+    r"""Escape ASCII punctuation for java.util.regex; other characters are literal there.
+    ex) co.uk => co\.uk
+    """
     return "".join(f"\\{char}" if char.isascii() and not char.isalnum() else char for char in word)
 
 
