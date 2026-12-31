@@ -12,6 +12,10 @@ import java.util.concurrent.atomic.AtomicReference
 object FastTextScorerWrapper {
 
   final private class ScorerPerExecutor(val artifactDir: String) {
+    /*
+    Args:
+    - artifactDir: Use val when code outside the class needs to read the value.
+     */
     lazy val scorerPerExecutor: FastTextScorer = FastTextScorer.forQualityModel(artifactDir)
   }
 

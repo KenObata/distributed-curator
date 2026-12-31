@@ -37,8 +37,9 @@ import re
 from importlib import resources
 
 import pyspark.sql.functions as F
-from pyspark.sql import Column, DataFrame
+from pyspark.sql import Column, DataFrame, SparkSession
 
+from distributed_curator.quality.fasttext_scoring import _jvm
 from distributed_curator.quality.url_filter import _PYTHON_WORD_BOUNDARY, _escape_java_regex
 
 TEXT_NO_URL_COLUMN: str = "text_no_url"
@@ -65,6 +66,8 @@ _GATE_FLAGS: str = "(?iu)"
 _TrieNode = dict[str, "_TrieNode"]
 # Key that marks the end of a word in a trie node; no character is the empty string, so it can't clash.
 _TRIE_WORD_END: str = ""
+
+URL_REMOVAL_UDF_NAME = "url_removal"
 
 
 def _load_tlds() -> list[str]:
@@ -172,18 +175,46 @@ def compute_url_removal(input_df: DataFrame, text_column: str = "text") -> DataF
     """
     This is the user facing entry function. This function runs following function as Spark SQL.
     - _build_gate_pattern
+    - call UDF URL_REMOVAL_UDF_NAME
+    Then the UDF does next 2 removals and output a new col, TEXT_NO_URL_COLUMN:
     - _build_url_pattern (result of gate determines run this remove stage or not)
     - _build_ipv4_pattern (not impacted by the result of gate)
-    ScorerStep fn: append text_no_url. Drops no rows.
+
+    Data contract:
+    - ScorerStep fn: append text_no_url. Drops no rows.
     """
+    spark: SparkSession = input_df.sparkSession
+
+    # Diff b/w passing tld_literals to registerUdf vs F.call_function
+    # F.call_function will create tld_literals per row, registerUdf creates them per task
+    # Also, call_function only takes Columns
+    tld_literals: list[str] = sorted({re.escape(tld) for tld in _load_tlds()})
+    _jvm(spark).urlremoval.UrlRemovalUDF.registerUdf(spark._jsparkSession, tld_literals)
+
     # prepping ...
     text_col_obj: Column = F.col(text_column)
     gate_condition: Column = text_col_obj.rlike(_build_gate_pattern())  # Column[boolean]
 
     # In SQL: `CASE WHEN text RLIKE '<gate>' THEN regexp_replace(text, '<url>', '') ELSE text END`
-    after_urls: Column = F.when(
-        gate_condition, F.regexp_replace(string=text_col_obj, pattern=_build_url_pattern(), replacement="")
-    ).otherwise(text_col_obj)
+    # after_urls: Column = F.when(
+    #    gate_condition, F.regexp_replace(string=text_col_obj, pattern=_build_url_pattern(), replacement="")
+    # ).otherwise(text_col_obj)
+    # return input_df.withColumn(
+    #    TEXT_NO_URL_COLUMN, F.regexp_replace(string=after_urls, pattern=_build_ipv4_pattern(), replacement="")
+    # )
     return input_df.withColumn(
-        TEXT_NO_URL_COLUMN, F.regexp_replace(string=after_urls, pattern=_build_ipv4_pattern(), replacement="")
+        TEXT_NO_URL_COLUMN,
+        F.regexp_replace(
+            # 1. UDF - URL removal
+            F.when(
+                gate_condition,
+                F.call_function(
+                    URL_REMOVAL_UDF_NAME,
+                    text_col_obj,  # text=text
+                ),
+            ).otherwise(text_col_obj),
+            # 2. further remove ipv4
+            _build_ipv4_pattern(),
+            "",
+        ),
     )
