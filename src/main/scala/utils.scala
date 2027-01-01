@@ -23,4 +23,14 @@ object Utils {
     codePoint == '\u001c' || codePoint == '\u001d' || codePoint == '\u001e' ||
     codePoint == '\u0085' || codePoint == '\u2028' || codePoint == '\u2029'
 
+  /**
+   * Python str.isspace() — 29 BMP code points (CPython 3.12). Notes:
+   *   - backslash u: represents unicode ID, code point, in hex.
+   */
+  def isPyWhitespace(codePoint: Int): Boolean = (codePoint >= '\u0009' && codePoint <= '\u000d') || // \t \n \v \f \r
+    (codePoint >= '\u001c' && codePoint <= '\u001f') || // file/group/record/unit separators
+    codePoint == ' ' || codePoint == '\u0085' || codePoint == '\u00a0' || codePoint == '\u1680' ||
+    (codePoint >= '\u2000' && codePoint <= '\u200a') ||
+    codePoint == '\u2028' || codePoint == '\u2029' || codePoint == '\u202f' || codePoint == '\u205f' || codePoint == '\u3000'
+
 }
