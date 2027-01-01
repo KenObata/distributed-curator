@@ -1,6 +1,6 @@
 package urlremoval
 
-// ToDo: import com.utils.isPyWhitespace
+import com.utils.Utils.isPyWhitespace
 
 import java.lang.StringBuilder // this wraps a java.lang.StringBuilder for being appendable
 /**
@@ -102,7 +102,7 @@ object UrlScanner {
           // 4.also remvoe white space before URL (up to 10).
           var counter = 0
           while (
-            counter < MaxLeadingWhitespace && startIndex - 1 >= searchFrom // ToDo: add this && isPyWhitespace(doc(startIndex - 1))
+            counter < MaxLeadingWhitespace && startIndex - 1 >= searchFrom && isPyWhitespace(doc(startIndex - 1))
           ) {
             startIndex -= 1
             counter += 1
