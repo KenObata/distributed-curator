@@ -1,5 +1,6 @@
 package urlremoval
 
+import java.lang.StringBuilder // this wraps a java.lang.StringBuilder for being appendable
 /**
  * One URL to remove: the characters from `start` (inclusive) to `end` (exclusive). At top level, so it captures no
  * outer instance.
@@ -25,21 +26,44 @@ object UrlScanner {
   /** DCLM's `(https?|ftp)://`. At one position at most one of them can match. */
   Array("https://", "http://", "ftp://")
 
-  /** Returns `text` with every URL removed, or `text` itself (no copy) when there is none. */
-  def removeUrls(text: String, tldTrie: TldTrie): String =
-    // TODO:
-    // var copyFrom = 0
-    // findNextMatch(text, copyFrom, tldTrie) in a loop:
-    //   Some(urlMatch) => append text[copyFrom, urlMatch.start) to a StringBuilder; copyFrom = urlMatch.end
-    //   None           => append text[copyFrom, end); return
-    // Like regexp_replace, the search resumes at the end of the previous match.
-    ???
+  /** MAIN entry file called from UDF ex usage) updatedText: String = UrlScanner.removeUrls(doc, tldTrie) */
+  def removeUrls(doc: String, tldTrie: TldTrie): String = {
+
+    /**
+     * Args:
+     *   - doc
+     * Returns `doc` with every URL removed, or `doc` itself (no copy) when there is none.
+     */
+    var copyFrom                   = 0
+    val finalOutput: StringBuilder = new StringBuilder()
+    var isDone: Boolean            = false
+    while (copyFrom < doc.length && !isDone) {
+      val resultMatch: Option[UrlMatch] = findNextMatch(doc, copyFrom, tldTrie)
+      if (resultMatch != None) {
+        finalOutput.append(doc, copyFrom, resultMatch.get.start) // before URL section
+        copyFrom = resultMatch.get.end
+      } else {
+        if (copyFrom > 0) {
+          // after URL section. copyFrom is the resultMatch.get.end in the previous loop
+          finalOutput.append(doc, copyFrom, doc.length) // StringBuilder endIndex is exclusive.
+        }
+        isDone = true
+      }
+    }
+
+    // return
+    if (copyFrom > 0) {
+      finalOutput.toString
+    } else {
+      doc
+    }
+  }
 
   /** The leftmost match starting at or after `searchFrom`, as the regex would find it. */
-  private[urlremoval] def findNextMatch(text: String, searchFrom: Int, tldTrie: TldTrie): Option[UrlMatch] =
+  private[urlremoval] def findNextMatch(doc: String, searchFrom: Int, tldTrie: TldTrie): Option[UrlMatch] = {
     // TODO:
-    // 1. First valid dot: the first '.' at dotIndex >= searchFrom + 1 where text(dotIndex - 1) is a
-    //    domain char and tldTrie.longestMatchEnd(text, dotIndex + 1) != TldTrie.NoMatch.
+    // 1. First valid dot: the first '.' at dotIndex >= searchFrom + 1 where doc(dotIndex - 1) is a
+    //    domain char and tldTrie.lookupLongestTldEndDocIndex(doc, dotIndex + 1) != TldTrie.NoMatch.
     //    None found => None. (The earliest valid dot gives the leftmost match start.)
     // 2. domainStart = max(start of the run of domain chars ending at dotIndex - 1,
     //                      dotIndex - MaxDomainChars, searchFrom).
@@ -49,23 +73,62 @@ object UrlScanner {
     //    with only domain chars between domainStart and dotIndex2, whose TLD (+ \b) matches.
     //    Step 1's dot qualifies, so one always exists.
     // 5. matchEnd: tldEnd of that dot, then extend over isPathChar chars.
-    ???
+    var i: Int          = searchFrom
+    var idDone: Boolean = false
+    var endIndex: Int   = TldTrie.NoMatch
+    while (i < doc.length && !idDone) {
+      if (doc(i) == '.') {
+        endIndex = tldTrie.lookupLongestTldEndDocIndex(doc, i + 1)
+        if (endIndex != TldTrie.NoMatch) {
+          idDone = true
+        }
+      }
+      i += 1
+    }
+    if (endIndex != TldTrie.NoMatch) {
+      Some(UrlMatch(searchFrom, endIndex))
+    } else {
+      None
+    }
 
-  /** DCLM's domain class `[-a-zA-Z0-9@:%._\+~#=]` (ASCII only). */
+  }
 
   /** DCLM's path class `[-a-zA-Z0-9()@:%_\+.~#?&//=]` (ASCII only). */
 
-  /**
-   * Python's `\s` for str: tab, LF, VT, FF, CR, 0x1C-0x20, U+0085, U+00A0, U+1680, U+2000-U+200A, U+2028, U+2029,
-   * U+202F, U+205F, U+3000. All in the BMP (Basic Multilingual Plane), so one Char each. Same set as the explicit class
-   * in url_removal.py.
-   */
-  private[urlremoval] def isPythonWhitespace(textChar: Char): Boolean = ???
+  private[urlremoval] def isDomainChar(char: Char): Boolean = {
+    /* This function is called every char left to the dot "."
+    Definition of domain:
+    - it is only ASCII english letters Cap/no Cap
+    - it is number
+    - '-' or @ or : or % or "." or _ or + or ~ or # or =
+    ex) www.example.com
+    First dot does not match TLD, so only the second dot calls this function.
+    e -> true, l -> true, p -> true, ...
+     */
+    val isEnglish: Boolean = (char >= 'a' && char <= 'z') ||
+      (char >= 'A' && char <= 'Z')
+    val isNumber: Boolean = char >= '0' && char <= '9'
+    val isSymbol: Boolean = char == '-' || char == '@' || char == ':' || char == '%' ||
+      char == '.' || char == '_' || char == '+' || char == '~' || char == '#' || char == '='
+    isNumber || isEnglish || isSymbol
+  }
 
   /**
    * Python's `\b` right after a TLD. The TLD ends in a word char, so the boundary holds when `index` is the end of the
-   * text or the code point at `index` is not `[\p{L}\p{N}_]`. Use Character.codePointAt, not text(index): an emoji or
+   * doc or the code point at `index` is not `[\p{L}\p{N}_]`. Use Character.codePointAt, not doc(index): an emoji or
    * other non-BMP char is two Chars.
    */
-  private[urlremoval] def isPythonWordBoundaryAfter(text: String, index: Int): Boolean = ???
+  private[urlremoval] def isPythonWordBoundaryAfter(doc: String, index: Int): Boolean = {
+    if (index == doc.length) {
+      return true
+    }
+    val codePoint: Int = doc.codePointAt(index)
+    val charType: Int  = Character.getType(codePoint)
+    val isNumber: Boolean = charType == Character.DECIMAL_DIGIT_NUMBER ||
+      charType == Character.LETTER_NUMBER ||
+      charType == Character.OTHER_NUMBER
+    val isChar: Boolean = codePoint == '_' || Character.isLetter(codePoint)
+    !isChar && !isNumber
+  }
+
 }

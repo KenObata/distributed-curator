@@ -45,11 +45,17 @@ object UrlRemovalUDF {
     Why with Serializable type?
     - this class instance is instanced in registerUdf at Driver.
     - Driver needs to send this class obj to executors so it needs Serializable as type.
+
+    About extends: this class acts like a function
+        Ags:
+        - tldLiterals: sent from driver to each executor and task copies from executor.
+        Returns:
+        - updatedText: String: URL is removed from doc.
      */
     @transient lazy val tldTrie: TldTrie = TldTrie.buildTrie(tldLiterals.asScala.toArray[String])
 
     // apply is called by pyspark F.call_function(text_col_obj) for each row.
-    def apply(text: String): String = UrlScanner.removeUrls(text, tldTrie)
+    def apply(doc: String): String = UrlScanner.removeUrls(doc, tldTrie)
   }
 
   def registerUdf(spark: SparkSession, tldLiterals: java.util.List[String]): Unit = {
