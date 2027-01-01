@@ -12,4 +12,15 @@ object Utils {
 
   }
 
+  /**
+   * Python str.splitlines() boundaries: 10 code points (CPython 3.12).
+   *
+   * Shared by every module that has to split lines exactly as Python does. "\r\n" is two code points, so a caller that
+   * needs it to count as ONE line break must handle the pair itself.
+   */
+  def isPyLineBreak(codePoint: Int): Boolean = codePoint == '\n' ||
+    codePoint == '\u000b' || codePoint == '\u000c' || codePoint == '\r' ||
+    codePoint == '\u001c' || codePoint == '\u001d' || codePoint == '\u001e' ||
+    codePoint == '\u0085' || codePoint == '\u2028' || codePoint == '\u2029'
+
 }
