@@ -1,5 +1,7 @@
 package urlremoval
 
+// ToDo: import com.utils.isPyWhitespace
+
 import java.lang.StringBuilder // this wraps a java.lang.StringBuilder for being appendable
 /**
  * One URL to remove: the characters from `start` (inclusive) to `end` (exclusive). At top level, so it captures no
@@ -17,7 +19,7 @@ final case class UrlMatch(start: Int, end: Int)
  */
 object UrlScanner {
 
-  /** DCLM's `\s{0,10}`: the most whitespace characters removed in front of each URL. */
+  /** If URL matched, also remove whitespaces in front of each URL up to 10. ref: this is mirroring DCLM's `\s{0,10}` */
   final private val MaxLeadingWhitespace = 10
 
   /** DCLM's `{1,256}`: the most domain characters before the TLD's '.'. */
@@ -73,20 +75,48 @@ object UrlScanner {
     //    with only domain chars between domainStart and dotIndex2, whose TLD (+ \b) matches.
     //    Step 1's dot qualifies, so one always exists.
     // 5. matchEnd: tldEnd of that dot, then extend over isPathChar chars.
-    var i: Int          = searchFrom
-    var idDone: Boolean = false
-    var endIndex: Int   = TldTrie.NoMatch
-    while (i < doc.length && !idDone) {
+    var startIndex: Int    = searchFrom
+    var i: Int             = searchFrom
+    var domainPointer: Int = searchFrom
+    var isDone: Boolean    = false
+
+    var endIndex: Int = TldTrie.NoMatch
+    while (i < doc.length && !isDone) {
       if (doc(i) == '.') {
+        // 1.does TLD match?
         endIndex = tldTrie.lookupLongestTldEndDocIndex(doc, i + 1)
         if (endIndex != TldTrie.NoMatch) {
-          idDone = true
+          // 2. Find start index of valid URL.
+          domainPointer = i - 1
+          while (
+            domainPointer >= searchFrom && i - domainPointer <= MaxDomainChars
+            && isValidDomainChar(doc(domainPointer))
+          ) domainPointer -= 1
+          if (domainPointer + 1 != i) { // then domainPointer did not move, go to next dot.
+            startIndex = domainPointer + 1
+          }
+
+          // 3.Include startIndex until scheme, http.
+          startIndex = findURLSchemeStartIndex(doc, startIndex, searchFrom)
+
+          // 4.also remvoe white space before URL (up to 10).
+          var counter = 0
+          while (
+            counter < MaxLeadingWhitespace && startIndex - 1 >= searchFrom // ToDo: add this && isPyWhitespace(doc(startIndex - 1))
+          ) {
+            startIndex -= 1
+            counter += 1
+          }
+
+          // 5. Find endIndex of valid URL.
+          while (endIndex < doc.length && isValidURLPathChar(doc(endIndex))) endIndex += 1
+          isDone = true
         }
       }
       i += 1
-    }
-    if (endIndex != TldTrie.NoMatch) {
-      Some(UrlMatch(searchFrom, endIndex))
+    } // End of While
+    if (endIndex != TldTrie.NoMatch && isDone) {
+      Some(UrlMatch(startIndex, endIndex))
     } else {
       None
     }
@@ -94,8 +124,48 @@ object UrlScanner {
   }
 
   /** DCLM's path class `[-a-zA-Z0-9()@:%_\+.~#?&//=]` (ASCII only). */
+  private[urlremoval] def isValidURLPathChar(char: Char): Boolean = {
+    /* This function is called every char after to the dot "."
+    Definition of path:
+    - isValidDomainChar
+    - additional symbols = ( ) ? & /
+    ex) www.example.com
+    First dot does not match TLD, so only the second dot calls this function.
+    e -> true, l -> true, p -> true, ...
+     */
+    val isValid: Boolean = isValidDomainChar(char) ||
+      char == '(' ||
+      char == ')' ||
+      char == '?' ||
+      char == '&' ||
+      char == '/'
+    isValid
+  }
 
-  private[urlremoval] def isDomainChar(char: Char): Boolean = {
+  private[urlremoval] def findURLSchemeStartIndex(doc: String, startIndexOfDomain: Int, searchFrom: Int): Int = {
+    /*
+      URLScheme: https://, ftp::
+      Mirroring DCLM which removes URL inclusinf http
+    Args:
+      - doc
+      - startIndexOfDomain: ex) https://example.com => `e`
+      - searchFrom: find should not go left than searchFrom
+    Return:
+      - startIndexOfURLScheme: ex) https://example.com => `h`
+     */
+    var startIndexOfURLScheme: Int  = startIndexOfDomain
+    val validSchemes: Array[String] = Array("http://", "https://", "ftp://")
+
+    for (scheme <- validSchemes) {
+      val candidateStartIndexOfURLScheme = startIndexOfDomain - scheme.length()
+      if (doc.startsWith(scheme, candidateStartIndexOfURLScheme) && candidateStartIndexOfURLScheme >= searchFrom) {
+        startIndexOfURLScheme = candidateStartIndexOfURLScheme
+      }
+    }
+    startIndexOfURLScheme
+  }
+
+  private[urlremoval] def isValidDomainChar(char: Char): Boolean = {
     /* This function is called every char left to the dot "."
     Definition of domain:
     - it is only ASCII english letters Cap/no Cap
