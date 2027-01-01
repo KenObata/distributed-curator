@@ -1,5 +1,7 @@
 package fasttext
 
+import com.utils.Utils.isPyLineBreak
+
 /*
 Goal is to do input normalization (= convert to one line),
  applied BEFORE fastText scoring.
@@ -281,13 +283,5 @@ object TextNormalizer {
       codePoint == ' ' || codePoint == '\u0085' || codePoint == '\u00a0' || codePoint == '\u1680' ||
       (codePoint >= '\u2000' && codePoint <= '\u200a') ||
       codePoint == '\u2028' || codePoint == '\u2029' || codePoint == '\u202f' || codePoint == '\u205f' || codePoint == '\u3000'
-
-  /* Python str.splitlines() boundaries
-   *  10 code points (\r\n handled as one in normalize).
-   */
-  private[fasttext] def isPyLineBreak(codePoint: Int): Boolean = codePoint == '\n' ||
-    codePoint == '\u000b' || codePoint == '\u000c' || codePoint == '\r' ||
-    codePoint == '\u001c' || codePoint == '\u001d' || codePoint == '\u001e' ||
-    codePoint == '\u0085' || codePoint == '\u2028' || codePoint == '\u2029'
 
 }
