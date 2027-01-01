@@ -7,6 +7,24 @@ import scala.collection.JavaConverters._ // for .asScala.toArray
 Big picture:
 - tldLiterals: driver -> Executor. Tasks copy tldLiterals from executors.
 - Trie: we want to use this per task, not per row. create from tldLiterals
+
+Usage:
+    input_df.withColumn(
+        TEXT_NO_URL_COLUMN,
+        F.regexp_replace(
+            # 1. UDF - URL removal
+            F.when(
+                gate_condition,
+                F.call_function(
+                    URL_REMOVAL_UDF_NAME,
+                    text_col_obj,  # text=text
+                ),
+            ).otherwise(text_col_obj),
+            # 2. further remove ipv4
+            _build_ipv4_pattern(),
+            "",
+        ),
+    )
  */
 object UrlRemovalUDF {
 
@@ -28,7 +46,7 @@ object UrlRemovalUDF {
     - this class instance is instanced in registerUdf at Driver.
     - Driver needs to send this class obj to executors so it needs Serializable as type.
      */
-    @transient lazy val tldTrie: TldTrie = TldTrie.fromTlds(tldLiterals.asScala.toArray[String])
+    @transient lazy val tldTrie: TldTrie = TldTrie.buildTrie(tldLiterals.asScala.toArray[String])
 
     // apply is called by pyspark F.call_function(text_col_obj) for each row.
     def apply(text: String): String = UrlScanner.removeUrls(text, tldTrie)

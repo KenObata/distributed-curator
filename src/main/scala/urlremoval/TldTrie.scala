@@ -1,5 +1,7 @@
 package urlremoval
 
+import scala.collection.mutable
+
 /**
  * Trie of TLD (top-level domain) literals, checked by [[UrlScanner]] after each '.'.
  *
@@ -12,50 +14,104 @@ package urlremoval
 final class TldTrie private (root: TldTrie.TrieNode) {
 
   /**
-   * Finds the longest TLD that starts at `tldStart` and is followed by Python's word boundary (`\b`).
+   * This function is for reading lookup from input text. Finds the longest TLD that starts at `tldStart` and is
+   * followed by Python's word boundary (`\b`).
    *
-   * This is what the regex's trie alternation does: its optional groups are greedy, so it tries the longest TLD first
-   * and falls back to a shorter one when `\b` fails.
+   * This is what the regex's trie alternation does: its Option groups are greedy, so it tries the longest TLD first and
+   * falls back to a shorter one when `\b` fails.
    *
-   * @param text
+   * @param doc
    *   the document text
-   * @param tldStart
+   * @param tldStartIndexInDoc
    *   index of the first TLD character (the one after the '.')
    * @return
-   *   the index just past the TLD, or [[TldTrie.NoMatch]]
+   *   the end index in doc that has matched TLD, or [[TldTrie.NoMatch]] ex) doc = "Hello example.com\b", TLD = [com,
+   *   ai, etc...], docPointer = 14 return 17
    */
-  def longestMatchEnd(text: String, tldStart: Int): Int =
-    // TODO:
-    // 1. Walk from `root` along text(tldStart), text(tldStart + 1), ... while a child exists
-    //    (a char >= AsciiAlphabetSize has no child) and the text hasn't ended.
-    // 2. At each node with isTldEnd, if UrlScanner.isPythonWordBoundaryAfter(text, endIndex),
-    //    keep endIndex as the best so far (a longer one replaces it).
-    // 3. Return the best endIndex, or NoMatch.
-    ???
+  def lookupLongestTldEndDocIndex(doc: String, tldStartIndexInDoc: Int): Int = {
+    var nodePointer       = root
+    var docPointer: Int   = tldStartIndexInDoc
+    var bestEndIndex: Int = TldTrie.NoMatch
+    var isDone: Boolean   = false
+    while (docPointer < doc.length && !isDone) { // we can't use isPythonWordBoundaryAfter here. TLD contains '-' which is boundary
+      val char: Char = doc(docPointer)
+      if (char < TldTrie.AsciiAlphabetSize) {
+        if (nodePointer.asciiChildren(char) != null) {
+          // go to child
+          nodePointer = nodePointer.asciiChildren(char)
+          docPointer += 1
+          // process child data
+          if (nodePointer.isTldEnd && UrlScanner.isPythonWordBoundaryAfter(doc, docPointer)) {
+            bestEndIndex = docPointer
+          }
+        } else {
+          isDone = true // when true, no need to move bestEndIndex
+        }
+      } else {
+        val nonAsciiElement: Option[TldTrie.TrieNode] = nodePointer.nonAsciiChildren.get(char)
+        if (nonAsciiElement != None) {
+          // go to child
+          nodePointer = nonAsciiElement.get
+          docPointer += 1
+          // process child data
+          if (nodePointer.isTldEnd && UrlScanner.isPythonWordBoundaryAfter(doc, docPointer)) {
+            bestEndIndex = docPointer
+          }
+        } else {
+          isDone = true
+        }
+      }
+
+    } // End of While
+    bestEndIndex
+  }
 
 }
 
 object TldTrie {
 
-  /** Returned by [[TldTrie.longestMatchEnd]] when no TLD followed by `\b` starts at the position. */
+  /** Returned by [[TldTrie.lookupLongestTldEndDocIndex]] when no TLD followed by `\b` starts at the position. */
   val NoMatch: Int = -1
 
   /**
-   * TLD literals are ASCII, so each node indexes its children by char code, which avoids boxing a Char in a HashMap on
-   * the hot path.
+   * TLD literals are ASCII, so each node indexes its asciiChildren by char code, which avoids boxing a Char in a
+   * HashMap on the hot path.
    */
   final private val AsciiAlphabetSize = 128
 
   /** One trie node. At object level, so it captures no outer instance. */
   final private[urlremoval] class TrieNode {
-    val children: Array[TrieNode] = new Array[TrieNode](AsciiAlphabetSize)
-    var isTldEnd: Boolean         = false
+    val asciiChildren: Array[TrieNode]                    = new Array[TrieNode](AsciiAlphabetSize)
+    val nonAsciiChildren: mutable.HashMap[Char, TrieNode] = new mutable.HashMap[Char, TrieNode]
+    var isTldEnd: Boolean                                 = false
   }
 
-  /** Builds the trie from the TLD literals passed in from Python. */
-  def fromTlds(tldLiterals: Seq[String]): TldTrie =
-    // TODO: for each literal, walk from a new root, creating a child for each char where missing,
-    //       then set isTldEnd = true on the last node. Return new TldTrie(root).
-    ???
+  /**
+   * Builds the trie from the TLD literals passed in from Python. reminder - Trie is per task, not per row. Caller
+   * instantiates in a class.
+   */
+  def buildTrie(tldLiterals: Seq[String]): TldTrie = {
+    val root: TrieNode    = new TrieNode
+    var pointer: TrieNode = root
+    for (tld <- tldLiterals) {
+      pointer = root
+      for (char <- tld)
+        if (char < AsciiAlphabetSize) {
+          if (pointer.asciiChildren(char) == null) {
+            pointer.asciiChildren(char) = new TrieNode
+          }
+          pointer = pointer.asciiChildren(char)
+        } else {
+          // in hashmap, access without char exist throws NoSuchElementException, use get
+          val nonAsciiElement: Option[TrieNode] = pointer.nonAsciiChildren.get(char)
+          if (nonAsciiElement == None) {
+            pointer.nonAsciiChildren(char) = new TrieNode
+          }
+          pointer = pointer.nonAsciiChildren(char)
+        }
+      pointer.isTldEnd = true
+    }
+    new TldTrie(root)
+  }
 
 }
