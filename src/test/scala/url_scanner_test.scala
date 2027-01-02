@@ -23,7 +23,10 @@ class UrlScannerFindNextMatchTest extends AnyFunSuite {
   /** ² : a word char for Python's \w (Unicode category No, "Number, other"). */
   val SuperscriptTwo: String = "\u00b2"
 
-  val tldTrie: TldTrie = TldTrie.buildTrie(Seq("co", "com", "coop", "org", BengaliTld, HebrewTld))
+  /** 닷넷 ("dot net"): a real Korean TLD. Non-ASCII, so the ASCII-only path step can't walk over it. */
+  val KoreanTld: String = "\ub2f7\ub137"
+
+  val tldTrie: TldTrie = TldTrie.buildTrie(Seq("co", "com", "coop", "org", BengaliTld, HebrewTld, KoreanTld))
 
   test("findNextMatch() parity test against DCLM's regex") {
     // Index ruler for each case is in the comment: positions of the characters that matter.
@@ -106,6 +109,21 @@ class UrlScannerFindNextMatchTest extends AnyFunSuite {
     assert(UrlScanner.findNextMatch(s"a.$HebrewTld/x", 0, tldTrie) == None)
     // Hebrew TLD ending in U+200E, then a letter: boundary, match.
     assert(UrlScanner.findNextMatch(s"a.${HebrewTld}x", 0, tldTrie) == Some(UrlMatch(0, 9)))
+  }
+
+  test("multiple dots scenario: the URL ends at the LAST dot whose TLD matches, even a non-ASCII TLD like Korean") {
+    // Expected values from DCLM's regex (Python re). DCLM's domain part [-a-zA-Z0-9@:%._\+~#=]{1,256} is greedy, so the
+    // TLD is the last matching dot reachable over domain chars. The path step is ASCII-only, so it can't reach a
+    // non-ASCII TLD on its own.
+
+    // First dot .com matches, but the domain run continues to .닷넷: the URL ends after 닷넷, before the space.
+    assert(UrlScanner.findNextMatch(s"x.com-y.$KoreanTld z", 0, tldTrie) == Some(UrlMatch(0, 10)))
+    // Same, with a path after the Korean TLD and a leading space taken along.
+    assert(UrlScanner.findNextMatch(s"see a.com.$KoreanTld/p now", 0, tldTrie) == Some(UrlMatch(3, 14)))
+    // Two later matching dots (.org, then .닷넷): the LAST one wins, not the first.
+    assert(UrlScanner.findNextMatch(s"x.com.org.$KoreanTld z", 0, tldTrie) == Some(UrlMatch(0, 12)))
+    // '/' is not a domain char, so the domain can't reach .닷넷: the path stops at 닷 and 닷넷 stays.
+    assert(UrlScanner.findNextMatch(s"a.com/x.$KoreanTld", 0, tldTrie) == Some(UrlMatch(0, 8)))
   }
 
 }

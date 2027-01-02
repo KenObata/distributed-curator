@@ -68,7 +68,10 @@ object UrlScanner {
     2.Find start index of valid URL.
     3.(optional) If domain (2) is hit, include startIndex until scheme, e.g http.
     4.(optional) If domain (2) is hit, also remvoe white space before URL (up to 10).
-    5.(optional) If domain (2) is hit, find endIndex of valid URL beyond TLD.
+    5.(optional) takes care second dot: If domain (2) is hit, from dot, walk right until last valid domain char,
+      At each dot on the way, run lookupLongestTldEndDocIndex. If it finds a TLD, that TLD's end replaces endIndex
+      Note: why valid domain, not valid path? it's because DCLM uses domain regardless of which one is better.
+    6.(optional) If domain (2) is hit, update endIndex of valid URL beyond step5 using validPath.
      */
     var startIndex: Int    = searchFrom
     var i: Int             = searchFrom
@@ -103,7 +106,25 @@ object UrlScanner {
               counter += 1
             }
 
-            /* 5.(optional) Find endIndex of valid URL beyond TLD.
+            /*5.(optional) takes care second or more dots */
+            var secondDotTrackPointer: Int = endIndex
+
+            while (
+              secondDotTrackPointer < doc.length && secondDotTrackPointer - (domainPointer + 1) <= MaxDomainChars && isValidDomainChar(
+                doc(secondDotTrackPointer)
+              )
+            ) {
+              // Note: we can't use doc.indexOf('.', endIndex)
+              // because we need to check every character between the two dots is a domain character
+              if (doc(secondDotTrackPointer) == '.') {
+                val secondDotIndexInDoc: Int = tldTrie.lookupLongestTldEndDocIndex(doc, secondDotTrackPointer + 1)
+                if (secondDotIndexInDoc != TldTrie.NoMatch) {
+                  endIndex = secondDotIndexInDoc
+                }
+              }
+              secondDotTrackPointer += 1
+            }
+            /* 6.(optional) Find endIndex of valid URL beyond TLD.
                 ex) doc = "example.com/page=1"
                 TLD stops at com but we need endIndex at the end of doc
                 Note: this incldues second dot "." */
