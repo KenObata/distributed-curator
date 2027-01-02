@@ -11,7 +11,8 @@ class UrlScannerFindNextMatchTest extends AnyFunSuite {
 
   /**
    * A tiny TLD list: enough for longest-match (co / com / coop), a second TLD (org), and two real TLDs that end in a
-   * non-word char: Bengali "বাংলা" (ends in a vowel sign, a combining mark) and Hebrew "ישראל" + U+200E (left-to-right mark).
+   * non-word char: Bengali "বাংলা" (ends in a vowel sign, a combining mark) and Hebrew "ישראל" + U+200E (left-to-right
+   * mark).
    */
   /** বাংলা ("Bangla"): a real Bengali TLD. Its last char is a vowel sign (a combining mark), not a word char. */
   val BengaliTld: String = "\u09ac\u09be\u0982\u09b2\u09be"
@@ -90,7 +91,6 @@ class UrlScannerFindNextMatchTest extends AnyFunSuite {
     assert(UrlScanner.removeUrls("see http://.com and a.org", tldTrie) == "see http://.com and")
     assert(UrlScanner.removeUrls("see .com/x and a.org", tldTrie) == "see .com/x and")
   }
-
 
   test("TLDs ending in a non-word char: Python's \\b needs a word char AFTER them") {
     // Expected values from DCLM's regex (Python re). The last TLD char is non-word, so \b holds only if the next char
