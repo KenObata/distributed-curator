@@ -9,8 +9,20 @@ import org.scalatest.funsuite.AnyFunSuite
  */
 class UrlScannerFindNextMatchTest extends AnyFunSuite {
 
-  /** A tiny TLD list: enough for longest-match (co / com / coop) and a second TLD (org). */
-  val tldTrie: TldTrie = TldTrie.buildTrie(Seq("co", "com", "coop", "org"))
+  /**
+   * A tiny TLD list: enough for longest-match (co / com / coop), a second TLD (org), and two real TLDs that end in a
+   * non-word char: Bengali "বাংলা" (ends in a vowel sign, a combining mark) and Hebrew "ישראל" + U+200E (left-to-right mark).
+   */
+  /** বাংলা ("Bangla"): a real Bengali TLD. Its last char is a vowel sign (a combining mark), not a word char. */
+  val BengaliTld: String = "\u09ac\u09be\u0982\u09b2\u09be"
+
+  /** ישראל ("Israel") + U+200E: a real Hebrew TLD. Its last char is the invisible left-to-right mark, not a word char. */
+  val HebrewTld: String = "\u05d9\u05e9\u05e8\u05d0\u05dc\u200e"
+
+  /** ² : a word char for Python's \w (Unicode category No, "Number, other"). */
+  val SuperscriptTwo: String = "\u00b2"
+
+  val tldTrie: TldTrie = TldTrie.buildTrie(Seq("co", "com", "coop", "org", BengaliTld, HebrewTld))
 
   test("findNextMatch() parity test against DCLM's regex") {
     // Index ruler for each case is in the comment: positions of the characters that matter.
@@ -77,6 +89,23 @@ class UrlScannerFindNextMatchTest extends AnyFunSuite {
     // 8. A skipped dot with a scheme or path around it stays; only the real URL after it goes.
     assert(UrlScanner.removeUrls("see http://.com and a.org", tldTrie) == "see http://.com and")
     assert(UrlScanner.removeUrls("see .com/x and a.org", tldTrie) == "see .com/x and")
+  }
+
+
+  test("TLDs ending in a non-word char: Python's \\b needs a word char AFTER them") {
+    // Expected values from DCLM's regex (Python re). The last TLD char is non-word, so \b holds only if the next char
+    // IS a word char; a space, '/', or the end of the text means no boundary and no match.
+
+    // Bengali TLD, then superscript two (a word char, category No): boundary, match. The URL ends before it.
+    assert(UrlScanner.findNextMatch(s"a.$BengaliTld$SuperscriptTwo", 0, tldTrie) == Some(UrlMatch(0, 7)))
+    // Bengali TLD, then '/': no boundary, no match.
+    assert(UrlScanner.findNextMatch(s"a.$BengaliTld/x", 0, tldTrie) == None)
+    // Bengali TLD at the end of the text: no boundary, no match.
+    assert(UrlScanner.findNextMatch(s"a.$BengaliTld", 0, tldTrie) == None)
+    // Hebrew TLD ending in U+200E, then '/': no boundary, no match.
+    assert(UrlScanner.findNextMatch(s"a.$HebrewTld/x", 0, tldTrie) == None)
+    // Hebrew TLD ending in U+200E, then a letter: boundary, match.
+    assert(UrlScanner.findNextMatch(s"a.${HebrewTld}x", 0, tldTrie) == Some(UrlMatch(0, 9)))
   }
 
 }
