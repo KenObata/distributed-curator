@@ -61,20 +61,15 @@ object UrlScanner {
     }
   }
 
-  /** The leftmost match starting at or after `searchFrom`, as the regex would find it. */
   private[urlremoval] def findNextMatch(doc: String, searchFrom: Int, tldTrie: TldTrie): Option[UrlMatch] = {
-    // TODO:
-    // 1. First valid dot: the first '.' at dotIndex >= searchFrom + 1 where doc(dotIndex - 1) is a
-    //    domain char and tldTrie.lookupLongestTldEndDocIndex(doc, dotIndex + 1) != TldTrie.NoMatch.
-    //    None found => None. (The earliest valid dot gives the leftmost match start.)
-    // 2. domainStart = max(start of the run of domain chars ending at dotIndex - 1,
-    //                      dotIndex - MaxDomainChars, searchFrom).
-    // 3. matchStart: only if domainStart is the run's start, step left over one scheme from Schemes;
-    //    then over up to MaxLeadingWhitespace isPythonWhitespace chars. Never go below searchFrom.
-    // 4. Greedy domain: the LAST '.' at dotIndex2 in [domainStart + 1, domainStart + MaxDomainChars],
-    //    with only domain chars between domainStart and dotIndex2, whose TLD (+ \b) matches.
-    //    Step 1's dot qualifies, so one always exists.
-    // 5. matchEnd: tldEnd of that dot, then extend over isPathChar chars.
+    /*
+
+    1.does TLD match?
+    2.Find start index of valid URL.
+    3.(optional) Include startIndex until scheme, http.
+    4.(optional) also remvoe white space before URL (up to 10).
+    5.(optional) Find endIndex of valid URL beyond TLD.
+     */
     var startIndex: Int    = searchFrom
     var i: Int             = searchFrom
     var domainPointer: Int = searchFrom
@@ -94,12 +89,13 @@ object UrlScanner {
           ) domainPointer -= 1
           if (domainPointer + 1 != i) { // then domainPointer did not move, go to next dot.
             startIndex = domainPointer + 1
+            isDone = true
           }
 
-          // 3.Include startIndex until scheme, http.
-          startIndex = findURLSchemeStartIndex(doc, startIndex, searchFrom)
+          // 3.(optional) Include startIndex until scheme, http.
+          startIndex = findURLSchemeStartIndex(doc, domainPointer + 1, searchFrom)
 
-          // 4.also remvoe white space before URL (up to 10).
+          // 4.(optional) also remvoe white space before URL (up to 10).
           var counter = 0
           while (
             counter < MaxLeadingWhitespace && startIndex - 1 >= searchFrom && isPyWhitespace(doc(startIndex - 1))
@@ -108,9 +104,11 @@ object UrlScanner {
             counter += 1
           }
 
-          // 5. Find endIndex of valid URL.
+          /* 5.(optional) Find endIndex of valid URL beyond TLD.
+          ex) doc = "example.com/page=1"
+          TLD stops at com but we need endIndex at the end of doc
+          Note: this incldues second dot "." */
           while (endIndex < doc.length && isValidURLPathChar(doc(endIndex))) endIndex += 1
-          isDone = true
         }
       }
       i += 1
