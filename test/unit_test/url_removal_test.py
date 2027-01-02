@@ -40,7 +40,6 @@ def remove_urls(spark: SparkSession, texts: list[str | None]) -> list[str | None
     return [row[TEXT_NO_URL_COLUMN] for row in compute_url_removal(input_df).orderBy("id").collect()]
 
 
-@pytest.mark.skip
 def test_dclm_parity_on_golden_texts(spark: SparkSession) -> None:
     """
     [Parity check] Every fixture text comes out as DCLM's output;
@@ -57,7 +56,6 @@ def test_dclm_parity_on_golden_texts(spark: SparkSession) -> None:
     assert not mismatches, f"{len(mismatches)} texts differ from DCLM:\n" + "\n".join(mismatches[:10])
 
 
-@pytest.mark.skip
 def test_scorer_adds_one_column_and_keeps_every_row(spark: SparkSession) -> None:
     input_df: DataFrame = spark.createDataFrame(
         [(1, "The docs live at example.com/guide."), (2, None), (3, "")], "id INT, text STRING"
@@ -87,12 +85,10 @@ def test_scorer_adds_one_column_and_keeps_every_row(spark: SparkSession) -> None
         ("192.168.0.1", ""),
     ],
 )
-@pytest.mark.skip
 def test_dclm_quirks(spark: SparkSession, text: str, expected: str) -> None:
     assert remove_urls(spark, [text]) == [expected]
 
 
-@pytest.mark.skip
 def test_tld_trie_is_exactly_dclm_pattern() -> None:
     """The implemented trie builder emits the same regex as DCLM's retrie for the real TLD list."""
     trie_module = pytest.importorskip("retrie.trie")
