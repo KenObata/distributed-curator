@@ -67,7 +67,7 @@ object UrlScanner {
     1.does TLD match?
     2.Find start index of valid URL.
     3.(optional) If domain (2) is hit, include startIndex until scheme, e.g http.
-    4.(optional) If domain (2) is hit, also remvoe white space before URL (up to 10).
+    4.(optional) If domain (2) is hit, also remove white space before URL (up to 10).
     5.(optional) takes care second dot: If domain (2) is hit, from dot, walk right until last valid domain char,
       At each dot on the way, run lookupLongestTldEndDocIndex. If it finds a TLD, that TLD's end replaces endIndex
       Note: why valid domain, not valid path? it's because DCLM uses domain regardless of which one is better.
@@ -97,7 +97,7 @@ object UrlScanner {
             // 3.(optional) Include startIndex until scheme, http.
             startIndex = findURLSchemeStartIndex(doc, startIndex, searchFrom)
 
-            // 4.(optional) also remvoe white space before URL (up to 10).
+            // 4.(optional) also remove white space before URL (up to 10).
             var counter = 0
             while (
               counter < MaxLeadingWhitespace && startIndex - 1 >= searchFrom && isPyWhitespace(doc(startIndex - 1))
@@ -117,9 +117,9 @@ object UrlScanner {
               // Note: we can't use doc.indexOf('.', endIndex)
               // because we need to check every character between the two dots is a domain character
               if (doc(secondDotTrackPointer) == '.') {
-                val secondDotIndexInDoc: Int = tldTrie.lookupLongestTldEndDocIndex(doc, secondDotTrackPointer + 1)
-                if (secondDotIndexInDoc != TldTrie.NoMatch) {
-                  endIndex = secondDotIndexInDoc
+                val laterDotTldEndIndex: Int = tldTrie.lookupLongestTldEndDocIndex(doc, secondDotTrackPointer + 1)
+                if (laterDotTldEndIndex != TldTrie.NoMatch) {
+                  endIndex = laterDotTldEndIndex
                 }
               }
               secondDotTrackPointer += 1
