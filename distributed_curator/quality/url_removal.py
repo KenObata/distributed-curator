@@ -186,7 +186,7 @@ def compute_url_removal(input_df: DataFrame, text_column: str = "text") -> DataF
     spark: SparkSession = input_df.sparkSession
 
     # Diff b/w passing tld_literals to registerUdf vs F.call_function
-    # F.call_function will create tld_literals per row, registerUdf creates them per task
+    # F.call_function will create tld_literals per row, registerUdf sends them per executor and tasks copy & deserialize per task
     # Also, call_function only takes Columns
     tld_literals: list[str] = sorted({re.escape(tld) for tld in _load_tlds()})
     _jvm(spark).urlremoval.UrlRemovalUDF.registerUdf(spark._jsparkSession, tld_literals)

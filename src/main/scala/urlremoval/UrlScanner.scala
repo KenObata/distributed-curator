@@ -77,7 +77,7 @@ object UrlScanner {
 
     var endIndex: Int = TldTrie.NoMatch
     while (i < doc.length && !isDone && i != -1) {
-      i = doc.indexOf('.', i + 1) // search starts from i
+      i = doc.indexOf('.', i + 1) // search starts from i + 1
       if (i != -1) {
         // 1.does TLD match?
         endIndex = tldTrie.lookupLongestTldEndDocIndex(doc, i + 1)
@@ -92,7 +92,7 @@ object UrlScanner {
             startIndex = domainPointer + 1
 
             // 3.(optional) Include startIndex until scheme, http.
-            startIndex = findURLSchemeStartIndex(doc, domainPointer + 1, searchFrom)
+            startIndex = findURLSchemeStartIndex(doc, startIndex, searchFrom)
 
             // 4.(optional) also remvoe white space before URL (up to 10).
             var counter = 0
