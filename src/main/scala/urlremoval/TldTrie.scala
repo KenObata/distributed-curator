@@ -73,13 +73,15 @@ object TldTrie {
   /** Returned by [[TldTrie.lookupLongestTldEndDocIndex]] when no TLD followed by `\b` starts at the position. */
   val NoMatch: Int = -1
 
-  /**
-   * TLD literals are ASCII, so each node indexes its asciiChildren by char code, which avoids boxing a Char in a
-   * HashMap on the hot path.
-   */
+  // TrieNode has asciiChildren and nonAsciiChild. AsciiAlphabetSize decides the boundary.
   final private val AsciiAlphabetSize = 128
 
-  /** One trie node. At object level, so it captures no outer instance. */
+  /**
+   * One trie node. At object level, so it captures no outer instance. Why Array for Ascii vs HashMap for non Ascii.
+   *   - As rule of thumb, Array is more efficient in both latency and memory because hashmap includes boxing for key.
+   *   - Ascii is only 128 chars, so allocating Array is small memory.
+   *   - nonAscii has 65,535 (=2^16 bit - 1) we can't allocate this much memory for each char in doc.
+   */
   final private[urlremoval] class TrieNode {
     val asciiChildren: Array[TrieNode]                    = new Array[TrieNode](AsciiAlphabetSize)
     val nonAsciiChildren: mutable.HashMap[Char, TrieNode] = new mutable.HashMap[Char, TrieNode]

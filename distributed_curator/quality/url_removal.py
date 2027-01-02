@@ -196,12 +196,6 @@ def compute_url_removal(input_df: DataFrame, text_column: str = "text") -> DataF
     gate_condition: Column = text_col_obj.rlike(_build_gate_pattern())  # Column[boolean]
 
     # In SQL: `CASE WHEN text RLIKE '<gate>' THEN regexp_replace(text, '<url>', '') ELSE text END`
-    # after_urls: Column = F.when(
-    #    gate_condition, F.regexp_replace(string=text_col_obj, pattern=_build_url_pattern(), replacement="")
-    # ).otherwise(text_col_obj)
-    # return input_df.withColumn(
-    #    TEXT_NO_URL_COLUMN, F.regexp_replace(string=after_urls, pattern=_build_ipv4_pattern(), replacement="")
-    # )
     return input_df.withColumn(
         TEXT_NO_URL_COLUMN,
         F.regexp_replace(

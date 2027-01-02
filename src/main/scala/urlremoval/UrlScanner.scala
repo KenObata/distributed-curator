@@ -26,7 +26,7 @@ object UrlScanner {
   final private val MaxDomainChars = 256
 
   /** DCLM's `(https?|ftp)://`. At one position at most one of them can match. */
-  Array("https://", "http://", "ftp://")
+  final private val Schemes: Array[String] = Array("https://", "http://", "ftp://")
 
   /** MAIN entry file called from UDF ex usage) updatedText: String = UrlScanner.removeUrls(doc, tldTrie) */
   def removeUrls(doc: String, tldTrie: TldTrie): String = {
@@ -66,9 +66,9 @@ object UrlScanner {
 
     1.does TLD match?
     2.Find start index of valid URL.
-    3.(optional) Include startIndex until scheme, http.
-    4.(optional) also remvoe white space before URL (up to 10).
-    5.(optional) Find endIndex of valid URL beyond TLD.
+    3.(optional) If domain (2) is hit, include startIndex until scheme, e.g http.
+    4.(optional) If domain (2) is hit, also remvoe white space before URL (up to 10).
+    5.(optional) If domain (2) is hit, find endIndex of valid URL beyond TLD.
      */
     var startIndex: Int    = searchFrom
     var i: Int             = searchFrom
@@ -76,42 +76,45 @@ object UrlScanner {
     var isDone: Boolean    = false
 
     var endIndex: Int = TldTrie.NoMatch
-    while (i < doc.length && !isDone) {
-      if (doc(i) == '.') {
+    while (i < doc.length && !isDone && i != -1) {
+      i = doc.indexOf('.', i + 1) // search starts from i
+      if (i != -1) {
         // 1.does TLD match?
         endIndex = tldTrie.lookupLongestTldEndDocIndex(doc, i + 1)
         if (endIndex != TldTrie.NoMatch) {
-          // 2. Find start index of valid URL.
+          // 2. Find start index of valid URL domain.
           domainPointer = i - 1
           while (
             domainPointer >= searchFrom && i - domainPointer <= MaxDomainChars
             && isValidDomainChar(doc(domainPointer))
           ) domainPointer -= 1
-          if (domainPointer + 1 != i) { // then domainPointer did not move, go to next dot.
+          if (domainPointer + 1 != i) { // then a valid domain is found in front of dot.
             startIndex = domainPointer + 1
+
+            // 3.(optional) Include startIndex until scheme, http.
+            startIndex = findURLSchemeStartIndex(doc, domainPointer + 1, searchFrom)
+
+            // 4.(optional) also remvoe white space before URL (up to 10).
+            var counter = 0
+            while (
+              counter < MaxLeadingWhitespace && startIndex - 1 >= searchFrom && isPyWhitespace(doc(startIndex - 1))
+            ) {
+              startIndex -= 1
+              counter += 1
+            }
+
+            /* 5.(optional) Find endIndex of valid URL beyond TLD.
+                ex) doc = "example.com/page=1"
+                TLD stops at com but we need endIndex at the end of doc
+                Note: this incldues second dot "." */
+            while (endIndex < doc.length && isValidURLPathChar(doc(endIndex))) endIndex += 1
+
             isDone = true
           }
 
-          // 3.(optional) Include startIndex until scheme, http.
-          startIndex = findURLSchemeStartIndex(doc, domainPointer + 1, searchFrom)
-
-          // 4.(optional) also remvoe white space before URL (up to 10).
-          var counter = 0
-          while (
-            counter < MaxLeadingWhitespace && startIndex - 1 >= searchFrom && isPyWhitespace(doc(startIndex - 1))
-          ) {
-            startIndex -= 1
-            counter += 1
-          }
-
-          /* 5.(optional) Find endIndex of valid URL beyond TLD.
-          ex) doc = "example.com/page=1"
-          TLD stops at com but we need endIndex at the end of doc
-          Note: this incldues second dot "." */
-          while (endIndex < doc.length && isValidURLPathChar(doc(endIndex))) endIndex += 1
         }
       }
-      i += 1
+
     } // End of While
     if (endIndex != TldTrie.NoMatch && isDone) {
       Some(UrlMatch(startIndex, endIndex))
@@ -151,10 +154,9 @@ object UrlScanner {
     Return:
       - startIndexOfURLScheme: ex) https://example.com => `h`
      */
-    var startIndexOfURLScheme: Int  = startIndexOfDomain
-    val validSchemes: Array[String] = Array("http://", "https://", "ftp://")
+    var startIndexOfURLScheme: Int = startIndexOfDomain
 
-    for (scheme <- validSchemes) {
+    for (scheme <- Schemes) {
       val candidateStartIndexOfURLScheme = startIndexOfDomain - scheme.length()
       if (doc.startsWith(scheme, candidateStartIndexOfURLScheme) && candidateStartIndexOfURLScheme >= searchFrom) {
         startIndexOfURLScheme = candidateStartIndexOfURLScheme
@@ -182,21 +184,34 @@ object UrlScanner {
   }
 
   /**
-   * Python's `\b` right after a TLD. The TLD ends in a word char, so the boundary holds when `index` is the end of the
-   * doc or the code point at `index` is not `[\p{L}\p{N}_]`. Use Character.codePointAt, not doc(index): an emoji or
+   * Goal: Python's `\b` at `index` (right after a candidate TLD).
+   * Why check before vs after for boundary, not just after TLD is non isPythonWordChar?
+   * =>  a boundary exists when exactly one of the chars before
+   * and after `index` is a Python word char `[\p{L}\p{N}_]`.
+   * This is mirroring DCLM's definition, does not mean one approach is better than the other.
+   *
+   * Use Character.codePointAt, not doc(index): an emoji or
    * other non-BMP char is two Chars.
    */
   private[urlremoval] def isPythonWordBoundaryAfter(doc: String, index: Int): Boolean = {
-    if (index == doc.length) {
-      return true
-    }
-    val codePoint: Int = doc.codePointAt(index)
-    val charType: Int  = Character.getType(codePoint)
+    val isWordBefore: Boolean = index > 0 && isPythonWordChar(doc.codePointBefore(index))
+    val isWordAfter: Boolean  = index < doc.length && isPythonWordChar(doc.codePointAt(index))
+    isWordBefore != isWordAfter
+  }
+
+  private[urlremoval] def isPythonWordChar(codePoint: Int): Boolean = {
+
+    /**
+     * Python's `\w` for str: a letter (L*), a number (Nd, Nl, No), or `_`. Usecase: This will be used in
+     * isPythonWordBoundaryAfter which eventually used in TldTrie.scala to lookup Trie match
+     */
+    val charType: Int = Character.getType(codePoint)
     val isNumber: Boolean = charType == Character.DECIMAL_DIGIT_NUMBER ||
       charType == Character.LETTER_NUMBER ||
       charType == Character.OTHER_NUMBER
     val isChar: Boolean = codePoint == '_' || Character.isLetter(codePoint)
-    !isChar && !isNumber
+
+    isChar || isNumber
   }
 
 }

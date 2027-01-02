@@ -42,6 +42,13 @@ class UrlScannerFindNextMatchTest extends AnyFunSuite {
 
     // 8. A dot with no domain char before it (needs {1,256}): no match.
     assert(UrlScanner.findNextMatch("see .com", 0, tldTrie) == None)
+
+    // 9. A skipped dot (TLD matches, but no domain char before it) must not leak into the next match:
+    //    its scheme and path are not part of the real URL found later.
+    //    "see http://.com and a.org": ' '=19, a=20, '.'=21, length=25
+    assert(UrlScanner.findNextMatch("see http://.com and a.org", 0, tldTrie) == Some(UrlMatch(19, 25)))
+    //    "see .com/x and a.org": ' '=14, a=15, length=20
+    assert(UrlScanner.findNextMatch("see .com/x and a.org", 0, tldTrie) == Some(UrlMatch(14, 20)))
   }
 
   test("removeUrls(doc, tldTrie) parity against DCLM's regex") {
@@ -66,6 +73,10 @@ class UrlScannerFindNextMatchTest extends AnyFunSuite {
 
     // 7. A dot with no domain char before it is kept; the real URL after it is removed.
     assert(UrlScanner.removeUrls("see .com and x.coop!", tldTrie) == "see .com and!")
+
+    // 8. A skipped dot with a scheme or path around it stays; only the real URL after it goes.
+    assert(UrlScanner.removeUrls("see http://.com and a.org", tldTrie) == "see http://.com and")
+    assert(UrlScanner.removeUrls("see .com/x and a.org", tldTrie) == "see .com/x and")
   }
 
 }
